@@ -1,0 +1,6 @@
+{
+  "name": "LCG Team Hub",
+  "description": "LeadCity Global Limited operations hub for Field Marketing attendance, approvals, tasks, and team insights.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

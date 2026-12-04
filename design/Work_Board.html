@@ -1,0 +1,252 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Work Board — LCG Team Hub</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="7dfbde7efcfa128c===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1B2F4B',
+        'on-primary': '#FFFFFF',
+        'accent': '#F2A31B',
+        'on-accent': '#1B2F4B',
+        'secondary': '#5F84A6',
+        'on-secondary': '#181818',
+        'secondary-container': '#E5ECF4',
+        'on-secondary-container': '#1B2F4B',
+        'surface': '#F3F5F8',
+        'on-surface': '#1B2F4B',
+        'on-surface-variant': '#5A6B80',
+        'card': '#FFFFFF',
+        'on-card': '#1B2F4B',
+        'outline': '#DDE3EA',
+        'outline-variant': '#EEF1F5',
+        'success': '#1F7A4D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DFF1E6',
+        'on-success-container': '#1F7A4D',
+        'warning': '#6B4A00',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FDECC8',
+        'on-warning-container': '#6B4A00',
+        'error': '#B3261E',
+        'on-error': '#FFFFFF',
+        'error-container': '#F9DEDA',
+        'on-error-container': '#9A1C14',
+      },
+      borderRadius: {
+        'xs': '2px',
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '10px',
+        'lg': '14px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '10px',
+        'gutter-lg': '14px',
+        'gutter-xl': '18px',
+        'section': '16px',
+        'page-margin': '18px',
+      },
+      fontFamily: {
+        'display': ['"Source Serif 4"', 'sans-serif'],
+        'metric': ['"Source Serif 4"', 'sans-serif'],
+        'headline': ['"Source Serif 4"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-sm': ['28px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'metric-md': ['26px', { lineHeight: '30px', fontWeight: '700' }],
+        'metric-sm': ['24px', { lineHeight: '28px', fontWeight: '700' }],
+        'headline-md': ['21px', { lineHeight: '26px', fontWeight: '600' }],
+        'headline-sm': ['18px', { lineHeight: '24px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', fontWeight: '600' }],
+        'title-sm': ['15px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '21px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '14px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Source+Serif+4:wght@600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-screen w-full max-w-md mx-auto bg-surface flex flex-col">
+
+    <!-- App Header -->
+    <header class="bg-card px-page-margin py-3.5 flex items-center justify-between border-b-4 border-accent">
+      <img src="https://lh3.googleusercontent.com/aida/ALJJyrAclyVqAjtfI9fvdw65QOhF18deV6cjgrNPDfzCJSVr1CD38cgvMJAbwjs_AYXzQrERux8-tCKTaqKIQMgm1MR-wTvU0SnGezsUqdUukF7dTs6OqDWQW_xh0tl4C3Af0PfSviRTKa6aSvnYJ-PIHhFjfR-ErJELMnd483Y1yv399S55PyqjA-fSegPQze7nMO9pl2_qSMIsU57nvL2gki_bDElgCn6cdC08aTj31511qlU" alt="LeadCity Global Limited" class="h-8 w-auto" data-stitch-original-src="10dcbc6a14a8f757===../../images/lcg-logo.png">
+      <div aria-hidden="true" class="grid grid-cols-4 gap-1">
+        <span class="w-2 h-2 rounded-xs bg-secondary opacity-90"></span>
+        <span class="w-2 h-2 rounded-xs bg-primary opacity-90"></span>
+        <span class="w-2 h-2 rounded-xs bg-secondary opacity-50"></span>
+        <span class="w-2 h-2 rounded-xs bg-accent"></span>
+        <span class="w-2 h-2 rounded-xs bg-primary opacity-60"></span>
+        <span class="w-2 h-2 rounded-xs bg-secondary opacity-80"></span>
+        <span class="w-2 h-2 rounded-xs bg-secondary opacity-35"></span>
+        <span class="w-2 h-2 rounded-xs bg-primary opacity-90"></span>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="px-page-margin py-section flex flex-col gap-gutter-lg flex-1">
+
+      <!-- Page Title -->
+      <section class="flex flex-col gap-0.5">
+        <h1 data-component-id="typography-display" data-component-type="typography" data-component-variant="display" data-design-text-token="display-sm" class="font-display text-display-sm text-on-surface">Work Board</h1>
+        <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Field Marketing</p>
+      </section>
+
+      <!-- Filter Chips -->
+      <div class="flex flex-wrap gap-gutter-sm" role="group" aria-label="Filter tasks">
+        <button data-component-id="chip-filter-selected" data-component-type="chip" data-component-variant="filter" type="button" aria-pressed="true" class="filter-chip inline-flex items-center bg-primary text-on-primary rounded-full px-3.5 py-2 transition-colors duration-state-change ease-state-change">
+          <span data-design-text-token="label-md" class="font-label text-label-md">Open</span>
+        </button>
+        <button data-component-id="chip-action" data-component-type="chip" data-component-variant="filter" type="button" aria-pressed="false" class="filter-chip inline-flex items-center bg-card text-on-card rounded-full px-3.5 py-2 shadow-sm transition-colors duration-state-change ease-state-change hover:bg-secondary-container">
+          <span data-design-text-token="label-md" class="font-label text-label-md">Mine</span>
+        </button>
+        <button data-component-id="chip-action" data-component-type="chip" data-component-variant="filter" type="button" aria-pressed="false" class="filter-chip inline-flex items-center bg-card text-on-card rounded-full px-3.5 py-2 shadow-sm transition-colors duration-state-change ease-state-change hover:bg-secondary-container">
+          <span data-design-text-token="label-md" class="font-label text-label-md">Q4 lead generation</span>
+        </button>
+      </div>
+
+      <!-- Milestone Progress Card -->
+      <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-card text-on-card rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-sm">
+        <div class="flex justify-between items-center">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-card">Q4 lead generation</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-card tabular-nums">3 of 8 done</span>
+        </div>
+        <div class="h-2 w-full rounded-full bg-secondary-container overflow-hidden">
+          <div class="h-2 w-2/5 rounded-full bg-secondary"></div>
+        </div>
+      </article>
+
+      <!-- Task Cards -->
+      <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-card text-on-card rounded-lg p-gutter-lg shadow-sm flex flex-col gap-1.5">
+        <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-card">Compile the weekly site report</h2>
+        <div class="flex flex-wrap gap-1.5">
+          <span data-component-id="badge-neutral" data-component-type="badge" data-component-variant="status" role="status" class="inline-block bg-secondary-container text-on-secondary-container rounded-full px-2.5 py-0.5">
+            <span data-design-text-token="label-md" class="font-label text-label-md">In progress</span>
+          </span>
+          <span data-component-id="badge-error" data-component-type="badge" data-component-variant="error" role="status" class="inline-block bg-error-container text-on-error-container rounded-full px-2.5 py-0.5">
+            <span data-design-text-token="label-md" class="font-label text-label-md">High</span>
+          </span>
+        </div>
+        <div class="flex justify-between items-center mt-0.5">
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Ene Blessing</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Due today</span>
+        </div>
+      </article>
+
+      <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-card text-on-card rounded-lg p-gutter-lg shadow-sm flex flex-col gap-1.5">
+        <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-card">Prepare the listing brochure</h2>
+        <div class="flex flex-wrap gap-1.5">
+          <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-block bg-warning-container text-on-warning-container rounded-full px-2.5 py-0.5">
+            <span data-design-text-token="label-md" class="font-label text-label-md">Blocked</span>
+          </span>
+        </div>
+        <div class="flex justify-between items-center mt-0.5">
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Peace Olawuyi</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-error tabular-nums">Overdue 6 days</span>
+        </div>
+      </article>
+
+      <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-card text-on-card rounded-lg p-gutter-lg shadow-sm flex flex-col gap-1.5">
+        <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-card">Client presentation sign-off</h2>
+        <div class="flex flex-wrap gap-1.5">
+          <span data-component-id="badge-neutral" data-component-type="badge" data-component-variant="status" role="status" class="inline-block bg-secondary-container text-on-secondary-container rounded-full px-2.5 py-0.5">
+            <span data-design-text-token="label-md" class="font-label text-label-md">Waiting for review</span>
+          </span>
+          <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="status" role="status" class="inline-block bg-accent text-on-accent rounded-full px-2.5 py-0.5">
+            <span data-design-text-token="label-md" class="font-label text-label-md">Milestone</span>
+          </span>
+        </div>
+        <div class="flex justify-between items-center mt-0.5">
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Julius Falegbe</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant tabular-nums">Due 28 Nov</span>
+        </div>
+      </article>
+
+      <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-card text-on-card rounded-lg p-gutter-lg shadow-sm flex flex-col gap-1.5">
+        <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-card">Update the site photo library</h2>
+        <div class="flex flex-wrap gap-1.5">
+          <span data-component-id="badge-neutral" data-component-type="badge" data-component-variant="status" role="status" class="inline-block bg-secondary-container text-on-secondary-container rounded-full px-2.5 py-0.5">
+            <span data-design-text-token="label-md" class="font-label text-label-md">To do</span>
+          </span>
+        </div>
+        <div class="flex justify-between items-center mt-0.5">
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Faith Akowe</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant tabular-nums">Due 3 Dec</span>
+        </div>
+      </article>
+
+      <p data-design-text-token="label-sm" class="font-label text-label-sm font-normal text-on-surface-variant text-center">Mock-up with sample data</p>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav aria-label="Main" class="mt-auto bg-card border-t border-outline flex px-gutter-sm pt-1.5 pb-3">
+      <a href="../home-staff/HomeStaff.html" class="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 px-1 min-h-11 text-on-surface-variant hover:text-primary transition-colors duration-state-change ease-state-change">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"></path></svg>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Home</span>
+      </a>
+      <a href="../home-hod/HomeHod.html" class="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 px-1 min-h-11 text-on-surface-variant hover:text-primary transition-colors duration-state-change ease-state-change">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M8 12.5l3 3 5-6"></path></svg>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Approvals</span>
+      </a>
+      <a href="../work-board/WorkBoard.html" aria-current="page" class="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 px-1 min-h-11 text-primary transition-colors duration-state-change ease-state-change">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="18" rx="2"></rect><rect x="14" y="3" width="7" height="10" rx="2"></rect></svg>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Work</span>
+      </a>
+      <a href="../insights/Insights.html" class="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 px-1 min-h-11 text-on-surface-variant hover:text-primary transition-colors duration-state-change ease-state-change">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"></path></svg>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Insights</span>
+      </a>
+    </nav>
+
+  </div>
+  <script>
+    document.querySelectorAll('.filter-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('.filter-chip').forEach((c) => {
+          c.setAttribute('aria-pressed', 'false');
+          c.classList.remove('bg-primary', 'text-on-primary');
+          c.classList.add('bg-card', 'text-on-card', 'shadow-sm');
+        });
+        chip.setAttribute('aria-pressed', 'true');
+        chip.classList.remove('bg-card', 'text-on-card', 'shadow-sm');
+        chip.classList.add('bg-primary', 'text-on-primary');
+      });
+    });
+  </script>
+
+
+</body></html>

@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #1B2F4B;
+  --color-on-primary: #FFFFFF;
+  --color-accent: #F2A31B;
+  --color-on-accent: #1B2F4B;
+  --color-secondary: #5F84A6;
+  --color-on-secondary: #181818;
+  --color-secondary-container: #E5ECF4;
+  --color-on-secondary-container: #1B2F4B;
+  --color-surface: #F3F5F8;
+  --color-on-surface: #1B2F4B;
+  --color-on-surface-variant: #5A6B80;
+  --color-card: #FFFFFF;
+  --color-on-card: #1B2F4B;
+  --color-outline: #DDE3EA;
+  --color-outline-variant: #EEF1F5;
+  --color-success: #1F7A4D;
+  --color-on-success: #FFFFFF;
+  --color-success-container: #DFF1E6;
+  --color-on-success-container: #1F7A4D;
+  --color-warning: #6B4A00;
+  --color-on-warning: #FFFFFF;
+  --color-warning-container: #FDECC8;
+  --color-on-warning-container: #6B4A00;
+  --color-error: #B3261E;
+  --color-on-error: #FFFFFF;
+  --color-error-container: #F9DEDA;
+  --color-on-error-container: #9A1C14;
+
+  --radius-xs: 2px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-full: 9999px;
+
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 10px;
+  --spacing-gutter-lg: 14px;
+  --spacing-gutter-xl: 18px;
+  --spacing-section: 16px;
+  --spacing-page-margin: 18px;
+
+  --font-display: "Source Serif 4", Georgia, serif;
+  --font-metric: "Source Serif 4", Georgia, serif;
+  --font-headline: "Source Serif 4", Georgia, serif;
+  --font-title: "Inter", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, sans-serif;
+  --font-label: "Inter", system-ui, sans-serif;
+
+  --text-display-sm: 28px;
+  --text-display-sm--line-height: 32px;
+  --text-display-sm--letter-spacing: -0.25px;
+  --text-display-sm--font-weight: 700;
+
+  --text-metric-md: 26px;
+  --text-metric-md--line-height: 30px;
+  --text-metric-md--font-weight: 700;
+
+  --text-metric-sm: 24px;
+  --text-metric-sm--line-height: 28px;
+  --text-metric-sm--font-weight: 700;
+
+  --text-headline-md: 21px;
+  --text-headline-md--line-height: 26px;
+  --text-headline-md--font-weight: 600;
+
+  --text-headline-sm: 18px;
+  --text-headline-sm--line-height: 24px;
+  --text-headline-sm--font-weight: 600;
+
+  --text-title-md: 16px;
+  --text-title-md--line-height: 22px;
+  --text-title-md--font-weight: 600;
+
+  --text-title-sm: 15px;
+  --text-title-sm--line-height: 20px;
+  --text-title-sm--font-weight: 600;
+
+  --text-body-md: 14px;
+  --text-body-md--line-height: 21px;
+  --text-body-md--font-weight: 400;
+
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 18px;
+  --text-body-sm--font-weight: 400;
+
+  --text-label-lg: 13px;
+  --text-label-lg--line-height: 18px;
+  --text-label-lg--font-weight: 600;
+
+  --text-label-md: 12px;
+  --text-label-md--line-height: 16px;
+  --text-label-md--font-weight: 600;
+
+  --text-label-sm: 11px;
+  --text-label-sm--line-height: 14px;
+  --text-label-sm--font-weight: 600;
+
+  --ease-state-change: ease-out;
+  --ease-surface-enter: cubic-bezier(0.2, 0, 0, 1);
+  --ease-surface-exit: cubic-bezier(0.3, 0, 1, 1);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-surface);
+    color: var(--color-on-surface);
+    font-family: var(--font-body);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
