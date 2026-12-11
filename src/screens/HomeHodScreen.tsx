@@ -1,58 +1,116 @@
-import React from 'react';
+import React, { useMemo } from 'react';
+import { MyActivitiesCard } from '../components/MyActivitiesCard';
 import { useHubStore } from '../store/useHubStore';
+import { matchesBranchLocation, normalizeBranchLocationLabel } from '../types/hub';
 
 export const HomeHodScreen: React.FC = () => {
-  const { state, openSheet, openTaskOnBoard } = useHubStore();
+  const {
+    session,
+    isKioskMode,
+    isSyncing,
+    state,
+    selectedLocation,
+    openSheet,
+    openTaskOnBoard,
+    kioskSignIn,
+    kioskSignOut,
+    refreshHubState,
+  } = useHubStore();
 
-  const pendingApprovals = state.approvals.filter((a) => a.status === 'pending');
-  const resolvedApprovals = state.approvals.filter((a) => a.status !== 'pending');
+  const { me, signInTime, inbox, teamToday } = state;
+  const roleLabel = [me.role, me.dept].filter(Boolean).join(' · ') || 'Staff';
 
-  const presentCount = state.teamRoster.filter((m) => m.status === 'present').length;
-  const lateCount = state.teamRoster.filter((m) => m.status === 'late').length;
-  const outCount = state.teamRoster.filter((m) => m.status === 'out-on-site').length;
+  const hasAnyTaskLoc = useMemo(
+    () =>
+      state.tasks.some((t) =>
+        Boolean(normalizeBranchLocationLabel(t.location || t.project || t.dept))
+      ),
+    [state.tasks]
+  );
 
-  const brochureTask = state.tasks.find((t) => t.id === 'task-2');
-  const surveyTask = state.tasks.find((t) => t.id === 'task-5');
+  const watchItems = state.tasks
+    .filter(
+      (t) =>
+        matchesBranchLocation(t.location || t.project || t.dept, selectedLocation, hasAnyTaskLoc) &&
+        t.status !== 'Done' &&
+        t.status !== 'Cancelled' &&
+        (t.isOverdue ||
+          t.status === 'Blocked' ||
+          (t.noUpdateDays ?? 0) > 0 ||
+          t.priority === 'High')
+    )
+    .map((t) => {
+      const label =
+        t.isOverdue && (t.overdueDays ?? 0) > 0
+          ? `Overdue by ${t.overdueDays} ${t.overdueDays === 1 ? 'day' : 'days'}`
+          : t.isOverdue
+            ? 'Overdue'
+            : t.status === 'Blocked'
+              ? 'Blocked'
+              : (t.noUpdateDays ?? 0) > 0
+                ? `No update for ${t.noUpdateDays} ${t.noUpdateDays === 1 ? 'day' : 'days'}`
+                : t.dueLabel || t.priority;
 
-  const watchItems = [
-    brochureTask && brochureTask.status !== 'Done'
-      ? {
-          id: brochureTask.id,
-          label: brochureTask.isOverdue
-            ? `Overdue by ${brochureTask.overdueDays ?? 6} days`
-            : brochureTask.dueLabel,
-          subtitle: brochureTask.title,
-          destructive: brochureTask.isOverdue,
-        }
-      : null,
-    surveyTask && surveyTask.status !== 'Done'
-      ? {
-          id: surveyTask.id,
-          label:
-            (surveyTask.noUpdateDays ?? 0) > 0
-              ? `No update for ${surveyTask.noUpdateDays} days`
-              : surveyTask.dueLabel,
-          subtitle: surveyTask.title,
-          destructive: false,
-        }
-      : null,
-  ].filter((item): item is NonNullable<typeof item> => item !== null);
+      return {
+        id: t.id,
+        label,
+        subtitle: t.title,
+        destructive: t.isOverdue || t.status === 'Blocked',
+      };
+    });
 
   return (
     <div className="flex flex-col gap-gutter-lg">
       {/* Greeting & Role */}
       <section className="flex flex-col items-start gap-gutter-xs">
-        <p className="font-body text-body-sm text-on-surface-variant">Tuesday 24 November</p>
+        <p className="font-body text-body-sm text-on-surface-variant">{state.dateLabel}</p>
         <h1 className="font-display text-display-sm text-on-surface text-balance">
-          Good morning, Julius
+          Good morning{me.name ? `, ${me.name}` : ''}
         </h1>
         <span
           role="status"
           className="inline-block bg-secondary-container text-on-secondary-container rounded-full px-2.5 py-1 mt-1"
         >
-          <span className="font-label text-label-md">HOD · Field Marketing</span>
+          <span className="font-label text-label-md">{roleLabel}</span>
         </span>
       </section>
+
+      {isKioskMode && session && (
+        <article className="bg-card text-on-card rounded-lg p-gutter-lg shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter-md">
+          <div>
+            <p className="font-label text-label-lg text-on-surface-variant">Today</p>
+            <h2 className="font-title text-title-md text-on-card tabular-nums mt-0.5">
+              {signInTime ? `Signed in at ${signInTime}` : 'Not signed in yet'}
+            </h2>
+          </div>
+          <div className="flex gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                if (await kioskSignIn(session.id, session.pin)) {
+                  void refreshHubState();
+                }
+              }}
+              disabled={isSyncing}
+              className="flex-1 sm:flex-initial min-h-11 bg-primary text-on-primary rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity disabled:opacity-50"
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (await kioskSignOut(session.id, session.pin)) {
+                  void refreshHubState();
+                }
+              }}
+              disabled={isSyncing}
+              className="flex-1 sm:flex-initial min-h-11 bg-secondary-container text-on-secondary-container rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-85 transition-opacity disabled:opacity-50"
+            >
+              Sign Out
+            </button>
+          </div>
+        </article>
+      )}
 
       <div className="flex flex-col gap-gutter-lg md:grid md:grid-cols-2 md:items-start">
         {/* Waiting for You Card */}
@@ -63,19 +121,19 @@ export const HomeHodScreen: React.FC = () => {
               role="status"
               className="inline-block bg-accent text-on-accent rounded-full px-2.5 py-0.5 tabular-nums"
             >
-              <span className="font-label text-label-md">{pendingApprovals.length}</span>
+              <span className="font-label text-label-md">{inbox.length}</span>
             </span>
           </div>
 
-          {pendingApprovals.length === 0 ? (
+          {inbox.length === 0 ? (
             <div className="py-5 border-t border-outline-variant text-center">
               <p className="font-body text-body-md font-semibold text-on-card">All caught up</p>
               <p className="font-body text-body-sm text-on-surface-variant mt-0.5">
-                No pending approvals or reports waiting for your review.
+                No items waiting for you right now.
               </p>
             </div>
           ) : (
-            pendingApprovals.map((item) => (
+            inbox.map((item) => (
               <div
                 key={item.id}
                 className="flex justify-between items-center gap-gutter-md py-2.5 border-t border-outline-variant"
@@ -84,9 +142,11 @@ export const HomeHodScreen: React.FC = () => {
                   <p className="font-body text-body-md font-semibold text-on-card">
                     {item.title}
                   </p>
-                  <p className="font-body text-body-sm text-on-surface-variant truncate">
-                    {item.subtitle}
-                  </p>
+                  {item.subtitle && (
+                    <p className="font-body text-body-sm text-on-surface-variant truncate">
+                      {item.subtitle}
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -102,17 +162,6 @@ export const HomeHodScreen: React.FC = () => {
               </div>
             ))
           )}
-
-          {resolvedApprovals.length > 0 && (
-            <div className="mt-2 pt-2.5 border-t border-outline-variant flex items-center justify-between">
-              <span className="font-body text-body-sm text-on-surface-variant tabular-nums">
-                {resolvedApprovals.length} handled today
-              </span>
-              <span className="font-label text-label-md text-success">
-                Latest: {resolvedApprovals[0].title} ({resolvedApprovals[0].status})
-              </span>
-            </div>
-          )}
         </section>
 
         {/* Right Column: Your Team Today + Watch List */}
@@ -121,13 +170,16 @@ export const HomeHodScreen: React.FC = () => {
           <section className="bg-card text-on-card rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-sm">
             <div className="flex items-center justify-between">
               <h2 className="font-headline text-headline-sm text-on-card">Your team today</h2>
-              <button
-                type="button"
-                onClick={() => openSheet({ type: 'team-roster', initialFilter: 'all' })}
-                className="font-label text-label-md text-secondary hover:text-primary transition-colors"
-              >
-                View roster
-              </button>
+              {(state.teamRoster.length > 0 ||
+                teamToday.present + teamToday.late + teamToday.out > 0) && (
+                <button
+                  type="button"
+                  onClick={() => openSheet({ type: 'team-roster', initialFilter: 'all' })}
+                  className="font-label text-label-md text-secondary hover:text-primary transition-colors"
+                >
+                  View roster
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-gutter-sm text-center items-stretch">
@@ -136,7 +188,7 @@ export const HomeHodScreen: React.FC = () => {
                 onClick={() => openSheet({ type: 'team-roster', initialFilter: 'present' })}
                 className="bg-success-container text-on-success-container rounded-md p-gutter-md flex flex-col justify-center transition-opacity duration-120 hover:opacity-85"
               >
-                <p className="font-metric text-metric-sm tabular-nums">{presentCount}</p>
+                <p className="font-metric text-metric-sm tabular-nums">{teamToday.present}</p>
                 <p className="font-label text-label-md">Present</p>
               </button>
               <button
@@ -144,16 +196,16 @@ export const HomeHodScreen: React.FC = () => {
                 onClick={() => openSheet({ type: 'team-roster', initialFilter: 'late' })}
                 className="bg-warning-container text-on-warning-container rounded-md p-gutter-md flex flex-col justify-center transition-opacity duration-120 hover:opacity-85"
               >
-                <p className="font-metric text-metric-sm tabular-nums">{lateCount}</p>
+                <p className="font-metric text-metric-sm tabular-nums">{teamToday.late}</p>
                 <p className="font-label text-label-md">Late</p>
               </button>
               <button
                 type="button"
-                onClick={() => openSheet({ type: 'team-roster', initialFilter: 'out-on-site' })}
+                onClick={() => openSheet({ type: 'team-roster', initialFilter: 'out' })}
                 className="bg-secondary-container text-on-secondary-container rounded-md p-gutter-md flex flex-col justify-center transition-opacity duration-120 hover:opacity-85"
               >
-                <p className="font-metric text-metric-sm tabular-nums">{outCount}</p>
-                <p className="font-label text-label-md">Out on site</p>
+                <p className="font-metric text-metric-sm tabular-nums">{teamToday.out}</p>
+                <p className="font-label text-label-md">Field / Clinic</p>
               </button>
             </div>
           </section>
@@ -202,6 +254,8 @@ export const HomeHodScreen: React.FC = () => {
           </section>
         </div>
       </div>
+
+      <MyActivitiesCard items={state.myItems} showEmpty={false} />
     </div>
   );
 };

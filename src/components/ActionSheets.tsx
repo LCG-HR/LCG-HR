@@ -1,7 +1,224 @@
-import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useHubStore } from '../store/useHubStore';
-import type { RosterStatus, TaskPriority, TaskStatus } from '../types/hub';
+import {
+  OUTDOOR_PURPOSE_OPTIONS,
+  getUserRoleTier,
+  isSupervisorOrManagement,
+  matchesBranchLocation,
+  normalizeBranchLocationLabel,
+  type RosterFilter,
+  type RosterStatus,
+  type TaskPriority,
+  type TaskStatus,
+  type TeamMember,
+} from '../types/hub';
+
+function getActionSheetTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function buildTaskGoogleCalendarUrl(title: string, rawDate: string): string {
+  const trimmedDate = rawDate.trim();
+  let yyyymmdd = '';
+  const isoMatch = /(\d{4})-(\d{2})-(\d{2})/.exec(trimmedDate);
+  if (isoMatch) {
+    yyyymmdd = `${isoMatch[1]}${isoMatch[2]}${isoMatch[3]}`;
+  } else if (trimmedDate) {
+    const parsed = new Date(trimmedDate);
+    if (!Number.isNaN(parsed.getTime())) {
+      yyyymmdd = `${parsed.getFullYear()}${String(parsed.getMonth() + 1).padStart(2, '0')}${String(parsed.getDate()).padStart(2, '0')}`;
+    }
+  }
+  if (!yyyymmdd) {
+    yyyymmdd = getActionSheetTodayIso().replace(/-/g, '');
+  }
+  const safeTitle = encodeURIComponent(title.trim() || 'Task');
+  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${safeTitle}&dates=${yyyymmdd}/${yyyymmdd}`;
+}
+
+function normalizeRosterMemberStatus(raw?: string): Exclude<RosterFilter, 'all'> | '' {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'present' || s === 'on time' || s === 'ontime' || s === 'signed in') return 'present';
+  if (s === 'late') return 'late';
+  if (
+    s === 'out' ||
+    s === 'out-on-site' ||
+    s === 'out on site' ||
+    s === 'outdoor' ||
+    s === 'on site' ||
+    s === 'on-site'
+  ) {
+    return 'out';
+  }
+  if (s === 'exceptions' || s === 'exception' || s === 'excused') return 'exceptions';
+  if (s === 'absent' || s === 'leave' || s === 'on leave' || s === 'away') return 'absent';
+  return '';
+}
+
+function normalizeRosterFilterValue(raw?: RosterFilter | RosterStatus | string): RosterFilter {
+  if (!raw || String(raw).trim().toLowerCase() === 'all') return 'all';
+  const normalized = normalizeRosterMemberStatus(String(raw));
+  return normalized || 'all';
+}
+
+function getRosterStatusBadgeMeta(rawStatus: string): { label: string; className: string } {
+  const normalized = normalizeRosterMemberStatus(rawStatus);
+  switch (normalized) {
+    case 'present':
+      return {
+        label: 'Present',
+        className: 'bg-success-container text-on-success-container',
+      };
+    case 'late':
+      return {
+        label: 'Late',
+        className: 'bg-warning-container text-on-warning-container',
+      };
+    case 'out':
+      return {
+        label: 'Out',
+        className: 'bg-secondary-container text-on-secondary-container',
+      };
+    case 'exceptions':
+      return {
+        label: 'Exceptions',
+        className: 'bg-primary/10 text-primary',
+      };
+    case 'absent':
+      return {
+        label: 'Absent',
+        className: 'bg-error-container text-on-error-container',
+      };
+    default: {
+      const trimmed = rawStatus.trim();
+      return {
+        label: trimmed ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1) : 'Unknown',
+        className: 'bg-secondary-container text-on-secondary-container',
+      };
+    }
+  }
+}
+
+const TeamRosterModal: React.FC<{
+  teamRoster: TeamMember[];
+  dept?: string;
+  dateLabel?: string;
+  rosterFilter: RosterFilter;
+  onFilterChange: (nextFilter: RosterFilter) => void;
+  onClose: () => void;
+}> = ({ teamRoster, dept, dateLabel, rosterFilter, onFilterChange, onClose }) => {
+  const presentCount = teamRoster.filter(
+    (t) => normalizeRosterMemberStatus(t.status) === 'present'
+  ).length;
+  const lateCount = teamRoster.filter(
+    (t) => normalizeRosterMemberStatus(t.status) === 'late'
+  ).length;
+  const outCount = teamRoster.filter(
+    (t) => normalizeRosterMemberStatus(t.status) === 'out'
+  ).length;
+  const exceptionsCount = teamRoster.filter(
+    (t) => normalizeRosterMemberStatus(t.status) === 'exceptions'
+  ).length;
+  const absentCount = teamRoster.filter(
+    (t) => normalizeRosterMemberStatus(t.status) === 'absent'
+  ).length;
+
+  const tabs: { id: RosterFilter; label: string }[] = [
+    { id: 'all', label: `All (${teamRoster.length})` },
+    { id: 'present', label: `Present (${presentCount})` },
+    { id: 'late', label: `Late (${lateCount})` },
+    { id: 'out', label: `Out (${outCount})` },
+    { id: 'exceptions', label: `Exceptions (${exceptionsCount})` },
+    { id: 'absent', label: `Absent (${absentCount})` },
+  ];
+
+  const members =
+    rosterFilter === 'all'
+      ? teamRoster
+      : teamRoster.filter((t) => normalizeRosterMemberStatus(t.status) === rosterFilter);
+
+  return (
+    <SheetContainer
+      title="Your team today"
+      subtitle={[dept ? `${dept} attendance` : 'Team attendance', dateLabel]
+        .filter(Boolean)
+        .join(' · ')}
+      onClose={onClose}
+    >
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onFilterChange(tab.id)}
+              className={`rounded-full px-3 py-1.5 font-label text-label-md transition-colors ${
+                rosterFilter === tab.id
+                  ? 'bg-primary text-on-primary'
+                  : 'bg-secondary-container text-on-secondary-container'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {members.length === 0 ? (
+          <p className="font-body text-body-sm text-on-surface-variant py-3 text-center">
+            No team roster records available.
+          </p>
+        ) : (
+          <div className="flex flex-col divide-y divide-outline-variant">
+            {members.map((member, idx) => {
+              const badge = getRosterStatusBadgeMeta(member.status);
+              const departmentLabel = (member.dept || member.role || '').trim();
+              const timeLabel = (member.timeLabel || '').trim();
+              const note = (member.note || '').trim();
+
+              return (
+                <div
+                  key={member.id || `roster-${idx}`}
+                  className="py-3 flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-body text-body-md font-semibold text-on-card">
+                      {member.name}
+                    </p>
+                    {departmentLabel && (
+                      <p className="font-body text-body-sm text-on-surface-variant">
+                        {departmentLabel}
+                      </p>
+                    )}
+                    {note && (
+                      <p className="font-body text-body-sm text-on-card mt-1">
+                        {note}
+                      </p>
+                    )}
+                    {timeLabel && (
+                      <p className="font-body text-body-sm text-on-surface-variant mt-0.5 tabular-nums">
+                        {`Signed in at ${timeLabel}`}
+                      </p>
+                    )}
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 font-label text-label-sm ${badge.className}`}
+                  >
+                    {badge.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </SheetContainer>
+  );
+};
 
 const SheetContainer: React.FC<{
   title: string;
@@ -45,7 +262,20 @@ const SheetContainer: React.FC<{
             aria-label="Close"
             className="min-w-10 min-h-10 -mr-2 flex items-center justify-center rounded-md text-on-surface-variant hover:text-primary hover:bg-surface transition-colors"
           >
-            <X className="w-5 h-5" />
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
           </button>
         </div>
         <div className="px-page-margin md:px-6 py-4 overflow-y-auto flex-1">{children}</div>
@@ -56,8 +286,12 @@ const SheetContainer: React.FC<{
 
 export const ActionSheets: React.FC = () => {
   const {
+    staffList,
     state,
+    selectedLocation,
     activeSheet,
+    isSyncing,
+    uploadedTaskDocs,
     closeSheet,
     acknowledgeHandbook,
     submitOutdoorReport,
@@ -66,23 +300,64 @@ export const ActionSheets: React.FC = () => {
     addLead,
     decideApproval,
     updateTask,
-    addTaskComment,
     createTask,
+    uploadDocument,
     openSheet,
   } = useHubStore();
 
+  const roleTier = getUserRoleTier(state.me);
+  const canAssignOthers =
+    state.me.role.trim().toLowerCase() !== 'staff' && isSupervisorOrManagement(state.me);
+
+  const assigneeOptions = useMemo(() => {
+    const byKey = new Map<string, { id: string; name: string; dept: string }>();
+    if (state.me.name) {
+      byKey.set(state.me.name.trim().toLowerCase(), {
+        id: state.me.id || '',
+        name: state.me.name.trim(),
+        dept: (state.me.sdept || state.me.dept || '').trim(),
+      });
+    }
+    staffList.forEach((s) => {
+      const n = s.name.trim();
+      if (!n) return;
+      const key = n.toLowerCase();
+      const existing = byKey.get(key);
+      byKey.set(key, {
+        id: s.id || existing?.id || '',
+        name: n,
+        dept: (s.dept || existing?.dept || '').trim(),
+      });
+    });
+    state.teamRoster.forEach((m) => {
+      const n = m.name.trim();
+      if (!n) return;
+      const key = n.toLowerCase();
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          id: m.id || '',
+          name: n,
+          dept: (m.dept || state.me.sdept || state.me.dept || '').trim(),
+        });
+      }
+    });
+    return Array.from(byKey.values());
+  }, [state.me.id, state.me.name, state.me.sdept, state.me.dept, staffList, state.teamRoster]);
+
   // Form states
-  const [reportLocation, setReportLocation] = useState('Client meeting at Wuse II');
+  const [reportLocation, setReportLocation] = useState('');
   const [reportSummary, setReportSummary] = useState('');
   const [reportOutcome, setReportOutcome] = useState('Follow-up proposal requested');
 
   const [approvalKind, setApprovalKind] = useState<'late' | 'leave'>('late');
-  const [approvalDate, setApprovalDate] = useState('24 Nov');
+  const [approvalDate, setApprovalDate] = useState(() => getActionSheetTodayIso());
+  const [approvalEndDate, setApprovalEndDate] = useState(() => getActionSheetTodayIso());
   const [approvalReason, setApprovalReason] = useState('');
 
   const [outdoorDest, setOutdoorDest] = useState('');
-  const [outdoorPurpose, setOutdoorPurpose] = useState('Site inspection');
-  const [outdoorTime, setOutdoorTime] = useState('14:00 – 16:30');
+  const [outdoorPurpose, setOutdoorPurpose] = useState<string>(OUTDOOR_PURPOSE_OPTIONS[0]);
+  const [outdoorDate, setOutdoorDate] = useState(() => getActionSheetTodayIso());
+  const [outdoorOfd, setOutdoorOfd] = useState(false);
 
   const [leadName, setLeadName] = useState('');
   const [leadOrg, setLeadOrg] = useState('');
@@ -90,76 +365,134 @@ export const ActionSheets: React.FC = () => {
   const [leadInterest, setLeadInterest] = useState('');
 
   const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskAssignee, setNewTaskAssignee] = useState('Ene Blessing');
+  const [newTaskAssignee, setNewTaskAssignee] = useState(state.me.name || '');
+  const [newTaskDept, setNewTaskDept] = useState((state.me.sdept || state.me.dept || '').trim());
   const [newTaskPriority, setNewTaskPriority] = useState<TaskPriority>('Normal');
-  const [newTaskDue, setNewTaskDue] = useState('Due 29 Nov');
-  const [newTaskMilestone, setNewTaskMilestone] = useState(true);
+  const [newTaskDue, setNewTaskDue] = useState(() => getActionSheetTodayIso());
+  const [newTaskProject, setNewTaskProject] = useState('');
+  const [newTaskMilestone, setNewTaskMilestone] = useState(false);
   const [newTaskDesc, setNewTaskDesc] = useState('');
 
+  const [isUploadingTaskFile, setIsUploadingTaskFile] = useState(false);
+  const [taskUploadError, setTaskUploadError] = useState<string | null>(null);
+  const taskSheetFileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [hodNote, setHodNote] = useState('');
-  const [rosterFilter, setRosterFilter] = useState<RosterStatus | 'all'>('all');
+  const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all');
   const [taskComment, setTaskComment] = useState('');
+  const [showTaskCompletionForm, setShowTaskCompletionForm] = useState(false);
+  const [completionWorkDone, setCompletionWorkDone] = useState('');
+  const [completionResult, setCompletionResult] = useState('');
+  const [completionNextSteps, setCompletionNextSteps] = useState('');
+  const [completionError, setCompletionError] = useState<string | null>(null);
 
   useEffect(() => {
     if (activeSheet.type === 'file-report') {
       setReportLocation(activeSheet.location);
       setReportSummary('');
       setReportOutcome('Follow-up proposal requested');
+    } else if (activeSheet.type === 'request-approval') {
+      const todayIso = getActionSheetTodayIso();
+      setApprovalKind('late');
+      setApprovalDate(todayIso);
+      setApprovalEndDate(todayIso);
+      setApprovalReason('');
+    } else if (activeSheet.type === 'request-outdoor') {
+      setOutdoorDest('');
+      setOutdoorPurpose(OUTDOOR_PURPOSE_OPTIONS[0]);
+      setOutdoorDate(getActionSheetTodayIso());
+      setOutdoorOfd(false);
     } else if (activeSheet.type === 'team-roster') {
-      setRosterFilter(activeSheet.initialFilter ?? 'all');
+      setRosterFilter(normalizeRosterFilterValue(activeSheet.initialFilter));
     } else if (activeSheet.type === 'review-approval') {
       setHodNote('');
     } else if (activeSheet.type === 'task-detail') {
       setTaskComment('');
+      setTaskUploadError(null);
+      setShowTaskCompletionForm(false);
+      setCompletionWorkDone('');
+      setCompletionResult('');
+      setCompletionNextSteps('');
+      setCompletionError(null);
+    } else if (activeSheet.type === 'new-task') {
+      const defaultAssignee = state.me.name || assigneeOptions[0]?.name || '';
+      setNewTaskAssignee((prev) => prev || defaultAssignee);
+      setNewTaskDept((prev) => prev || (state.me.sdept || state.me.dept || '').trim());
+      setNewTaskDue((prev) => prev || getActionSheetTodayIso());
+      setTaskUploadError(null);
     }
-  }, [activeSheet]);
+  }, [activeSheet, state.me.name, state.me.sdept, state.me.dept, assigneeOptions]);
+
+  const handleTaskSheetFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setTaskUploadError(null);
+    setIsUploadingTaskFile(true);
+    try {
+      await uploadDocument(file, 'task');
+    } catch (err) {
+      setTaskUploadError(err instanceof Error ? err.message : 'Unable to upload document.');
+    } finally {
+      setIsUploadingTaskFile(false);
+    }
+  };
 
   if (activeSheet.type === 'none') return null;
 
-  if (activeSheet.type === 'handbook') {
+  if (activeSheet.type === 'policy') {
+    const policy =
+      (activeSheet.policyId
+        ? state.policies.find((p) => p.id === activeSheet.policyId)
+        : state.policies[0]) ?? null;
+
+    if (!policy) {
+      return (
+        <SheetContainer title="Policies" onClose={closeSheet}>
+          <div className="py-4 text-center">
+            <p className="font-body text-body-md font-semibold text-on-card">
+              No policy documents available
+            </p>
+            <p className="font-body text-body-sm text-on-surface-variant mt-1">
+              Policies published by your organization will appear here.
+            </p>
+          </div>
+        </SheetContainer>
+      );
+    }
+
     return (
       <SheetContainer
-        title="Staff Policy Handbook"
-        subtitle="Version 1.0 · LeadCity Global Limited"
+        title={policy.title}
+        subtitle={[policy.version, state.me.dept].filter(Boolean).join(' · ') || undefined}
         onClose={closeSheet}
       >
         <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-3 font-body text-body-md text-on-card">
-            <section>
-              <h3 className="font-title text-title-sm text-on-card mb-1">
-                1. Attendance & Front Desk Sign-In
-              </h3>
-              <p className="text-body-sm text-on-surface-variant">
-                All Abuja office staff must sign in at the Front Desk by 09:00 WAT. Arrivals after
-                09:00 require a brief late-arrival reason submitted through LCG Team Hub for HOD
-                review.
-              </p>
-            </section>
-            <section>
-              <h3 className="font-title text-title-sm text-on-card mb-1">
-                2. Outdoor Site Visits & Client Meetings
-              </h3>
-              <p className="text-body-sm text-on-surface-variant">
-                Field Marketing visits to Katampe, Wuse II, and Guzape must be pre-approved by your
-                HOD. Tap &ldquo;Leaving now&rdquo; on departure and file a concise visit report
-                within 24 hours.
-              </p>
-            </section>
-            <section>
-              <h3 className="font-title text-title-sm text-on-card mb-1">
-                3. Client Lead Logging & Data Care
-              </h3>
-              <p className="text-body-sm text-on-surface-variant">
-                Log every verified client inquiry under Q4 lead generation on the same business day
-                with accurate organization and contact details.
-              </p>
-            </section>
-          </div>
+          {policy.content ? (
+            <p className="font-body text-body-md text-on-card whitespace-pre-line">
+              {policy.content}
+            </p>
+          ) : (
+            <p className="font-body text-body-sm text-on-surface-variant">
+              No additional summary provided for this policy.
+            </p>
+          )}
 
-          {state.handbookAcknowledged ? (
+          {policy.url && (
+            <a
+              href={policy.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-label text-label-md text-primary underline self-start"
+            >
+              Open policy document
+            </a>
+          )}
+
+          {policy.acknowledged ? (
             <div className="bg-success-container text-on-success-container rounded-md p-3 flex items-center justify-between">
               <span className="font-label text-label-md">
-                Acknowledged ({state.handbookAcknowledgedAt})
+                Acknowledged{policy.acknowledgedAt ? ` (${policy.acknowledgedAt})` : ''}
               </span>
               <button
                 type="button"
@@ -172,10 +505,10 @@ export const ActionSheets: React.FC = () => {
           ) : (
             <button
               type="button"
-              onClick={acknowledgeHandbook}
+              onClick={() => acknowledgeHandbook(policy.id)}
               className="w-full min-h-11 bg-primary text-on-primary rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity"
             >
-              I have read and acknowledge v1.0
+              Acknowledge policy
             </button>
           )}
         </div>
@@ -187,7 +520,7 @@ export const ActionSheets: React.FC = () => {
     return (
       <SheetContainer
         title="File field report"
-        subtitle="Sent directly to Julius Falegbe for verification"
+        subtitle="Sent directly to your HOD for verification"
         onClose={closeSheet}
       >
         <form
@@ -208,6 +541,7 @@ export const ActionSheets: React.FC = () => {
             </span>
             <input
               type="text"
+              placeholder="Enter visit or meeting location"
               value={reportLocation}
               onChange={(e) => setReportLocation(e.target.value)}
               required
@@ -221,7 +555,7 @@ export const ActionSheets: React.FC = () => {
             <textarea
               rows={3}
               required
-              placeholder="Summarize client feedback, site readiness, or follow-up requirements..."
+              placeholder="Summarize client feedback, clinic/pharmacy observations, or follow-up requirements..."
               value={reportSummary}
               onChange={(e) => setReportSummary(e.target.value)}
               className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
@@ -235,8 +569,8 @@ export const ActionSheets: React.FC = () => {
               className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
             >
               <option value="Follow-up proposal requested">Follow-up proposal requested</option>
-              <option value="Site readiness verified">Site readiness verified</option>
-              <option value="Second site visit scheduled">Second site visit scheduled</option>
+              <option value="Visit objectives completed">Visit objectives completed</option>
+              <option value="Follow-up visit scheduled">Follow-up visit scheduled</option>
               <option value="Awaiting client sign-off">Awaiting client sign-off</option>
             </select>
           </label>
@@ -260,21 +594,29 @@ export const ActionSheets: React.FC = () => {
       >
         <form
           className="flex flex-col gap-3.5"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            if (!approvalReason.trim()) return;
-            submitApprovalRequest({
+            const trimmedReason = approvalReason.trim();
+            if (!trimmedReason || !approvalDate) return;
+            const effectiveEndDate =
+              approvalKind === 'leave' ? approvalEndDate || approvalDate : approvalDate;
+            const ok = await submitApprovalRequest({
               kind: approvalKind,
               dateLabel: approvalDate,
-              reason: approvalReason.trim(),
+              endDate: effectiveEndDate,
+              reason: trimmedReason,
             });
+            if (ok) {
+              setApprovalReason('');
+            }
           }}
         >
           <div className="flex gap-2">
             <button
               type="button"
+              disabled={isSyncing}
               onClick={() => setApprovalKind('late')}
-              className={`flex-1 min-h-10 rounded-md font-label text-label-md transition-colors ${
+              className={`flex-1 min-h-10 rounded-md font-label text-label-md transition-colors disabled:opacity-50 ${
                 approvalKind === 'late'
                   ? 'bg-primary text-on-primary'
                   : 'bg-secondary-container text-on-secondary-container'
@@ -284,8 +626,14 @@ export const ActionSheets: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setApprovalKind('leave')}
-              className={`flex-1 min-h-10 rounded-md font-label text-label-md transition-colors ${
+              disabled={isSyncing}
+              onClick={() => {
+                setApprovalKind('leave');
+                if (!approvalEndDate || approvalEndDate < approvalDate) {
+                  setApprovalEndDate(approvalDate);
+                }
+              }}
+              className={`flex-1 min-h-10 rounded-md font-label text-label-md transition-colors disabled:opacity-50 ${
                 approvalKind === 'leave'
                   ? 'bg-primary text-on-primary'
                   : 'bg-secondary-container text-on-secondary-container'
@@ -294,32 +642,61 @@ export const ActionSheets: React.FC = () => {
               Absence / Leave
             </button>
           </div>
-          <label className="flex flex-col gap-1">
-            <span className="font-label text-label-md text-on-surface-variant">Date</span>
-            <input
-              type="text"
-              required
-              value={approvalDate}
-              onChange={(e) => setApprovalDate(e.target.value)}
-              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
-            />
-          </label>
+          <div
+            className={`grid gap-3 ${approvalKind === 'leave' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}
+          >
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-md text-on-surface-variant">
+                {approvalKind === 'leave' ? 'Start Date' : 'Date'}
+              </span>
+              <input
+                type="date"
+                required
+                disabled={isSyncing}
+                value={approvalDate}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setApprovalDate(nextStart);
+                  if (!approvalEndDate || approvalEndDate < nextStart) {
+                    setApprovalEndDate(nextStart);
+                  }
+                }}
+                className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface tabular-nums focus:border-primary focus:outline-none disabled:opacity-50"
+              />
+            </label>
+            {approvalKind === 'leave' && (
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-md text-on-surface-variant">End Date</span>
+                <input
+                  type="date"
+                  required
+                  min={approvalDate}
+                  disabled={isSyncing}
+                  value={approvalEndDate}
+                  onChange={(e) => setApprovalEndDate(e.target.value)}
+                  className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface tabular-nums focus:border-primary focus:outline-none disabled:opacity-50"
+                />
+              </label>
+            )}
+          </div>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">Reason</span>
             <textarea
               rows={3}
               required
+              disabled={isSyncing}
               placeholder="Provide a brief explanation for your HOD..."
               value={approvalReason}
               onChange={(e) => setApprovalReason(e.target.value)}
-              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
+              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
             />
           </label>
           <button
             type="submit"
-            className="w-full min-h-11 bg-primary text-on-primary rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity mt-1"
+            disabled={isSyncing}
+            className="w-full min-h-11 bg-primary text-on-primary rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity mt-1 disabled:opacity-50"
           >
-            Send to Julius Falegbe
+            {isSyncing ? 'Sending...' : 'Send to HOD'}
           </button>
         </form>
       </SheetContainer>
@@ -330,61 +707,86 @@ export const ActionSheets: React.FC = () => {
     return (
       <SheetContainer
         title="Outdoor work request"
-        subtitle="Inspection or client meeting clearance"
+        subtitle="Pharmacy visit, skincare consultation, or meeting clearance"
         onClose={closeSheet}
       >
         <form
           className="flex flex-col gap-3.5"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            if (!outdoorDest.trim()) return;
-            submitOutdoorRequest({
-              destination: outdoorDest.trim(),
+            const trimmedDest = outdoorDest.trim();
+            if (!trimmedDest || !outdoorDate) return;
+            const ok = await submitOutdoorRequest({
+              destination: trimmedDest,
               purpose: outdoorPurpose,
-              timeWindow: outdoorTime,
+              date: outdoorDate,
+              ofd: outdoorOfd,
             });
+            if (ok) {
+              setOutdoorDest('');
+            }
           }}
         >
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">
-              Destination / Site
+              Destination / Branch
             </span>
             <input
               type="text"
               required
-              placeholder="e.g., Guzape District or Maitama"
+              disabled={isSyncing}
+              placeholder="Enter destination, pharmacy, or outlet"
               value={outdoorDest}
               onChange={(e) => setOutdoorDest(e.target.value)}
-              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
+              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
             />
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">Purpose</span>
             <select
               value={outdoorPurpose}
+              disabled={isSyncing}
               onChange={(e) => setOutdoorPurpose(e.target.value)}
-              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
+              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
             >
-              <option value="Site inspection">Site inspection</option>
-              <option value="Client meeting">Client meeting</option>
-              <option value="Survey verification">Survey verification</option>
+              {OUTDOOR_PURPOSE_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
             </select>
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-label text-label-md text-on-surface-variant">Time window</span>
+            <span className="font-label text-label-md text-on-surface-variant">
+              Date of Visit
+            </span>
             <input
-              type="text"
+              type="date"
               required
-              value={outdoorTime}
-              onChange={(e) => setOutdoorTime(e.target.value)}
-              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
+              disabled={isSyncing}
+              value={outdoorDate}
+              onChange={(e) => setOutdoorDate(e.target.value)}
+              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface tabular-nums focus:border-primary focus:outline-none disabled:opacity-50"
             />
+          </label>
+          <label className="flex items-center gap-2 py-1">
+            <input
+              type="checkbox"
+              checked={outdoorOfd}
+              disabled={isSyncing}
+              onChange={(e) => setOutdoorOfd(e.target.checked)}
+              className="rounded border-outline text-primary focus:ring-primary"
+            />
+            <span className="font-body text-body-sm text-on-card">
+              Out for the day (not returning to office)
+            </span>
           </label>
           <button
             type="submit"
-            className="w-full min-h-11 bg-primary text-on-primary rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity mt-1"
+            disabled={isSyncing}
+            className="w-full min-h-11 bg-primary text-on-primary rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity mt-1 disabled:opacity-50"
           >
-            Request outdoor approval
+            {isSyncing ? 'Submitting...' : 'Request outdoor approval'}
           </button>
         </form>
       </SheetContainer>
@@ -395,7 +797,7 @@ export const ActionSheets: React.FC = () => {
     return (
       <SheetContainer
         title="New client lead"
-        subtitle="Q4 lead generation · Field Marketing"
+        subtitle={state.me.dept || 'Client leads'}
         onClose={closeSheet}
       >
         <form
@@ -420,7 +822,7 @@ export const ActionSheets: React.FC = () => {
             <input
               type="text"
               required
-              placeholder="e.g., Dr. Sadiq Umar"
+              placeholder="Enter contact name"
               value={leadName}
               onChange={(e) => setLeadName(e.target.value)}
               className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
@@ -431,7 +833,7 @@ export const ActionSheets: React.FC = () => {
             <input
               type="text"
               required
-              placeholder="e.g., Northern Crescent Holdings"
+              placeholder="Enter organization"
               value={leadOrg}
               onChange={(e) => setLeadOrg(e.target.value)}
               className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
@@ -441,7 +843,7 @@ export const ActionSheets: React.FC = () => {
             <span className="font-label text-label-md text-on-surface-variant">Phone number</span>
             <input
               type="tel"
-              placeholder="+234 800 000 0000"
+              placeholder="Enter phone number"
               value={leadPhone}
               onChange={(e) => setLeadPhone(e.target.value)}
               className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
@@ -449,11 +851,11 @@ export const ActionSheets: React.FC = () => {
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">
-              Site / Product interest
+              Product / Service interest
             </span>
             <input
               type="text"
-              placeholder="e.g., Katampe Extension Commercial Plot"
+              placeholder="Enter product, pharmacy supply, or skincare service"
               value={leadInterest}
               onChange={(e) => setLeadInterest(e.target.value)}
               className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
@@ -474,27 +876,41 @@ export const ActionSheets: React.FC = () => {
     return (
       <SheetContainer
         title="Client leads"
-        subtitle={`${state.leads.length} logged contacts · Field Marketing`}
+        subtitle={
+          state.me.dept
+            ? `${state.leads.length} logged contacts · ${state.me.dept}`
+            : `${state.leads.length} logged contacts`
+        }
         onClose={closeSheet}
       >
-        <div className="flex flex-col divide-y divide-outline-variant">
-          {state.leads.map((lead) => (
-            <div key={lead.id} className="py-3 first:pt-0">
-              <div className="flex items-start justify-between gap-2">
-                <p className="font-title text-title-sm text-on-card">{lead.contactName}</p>
-                <span className="font-label text-label-sm text-on-surface-variant tabular-nums">
-                  {lead.loggedAt}
-                </span>
+        {state.leads.length === 0 ? (
+          <p className="font-body text-body-sm text-on-surface-variant py-3 text-center">
+            No client leads logged yet.
+          </p>
+        ) : (
+          <div className="flex flex-col divide-y divide-outline-variant">
+            {state.leads.map((lead) => (
+              <div key={lead.id} className="py-3 first:pt-0">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-title text-title-sm text-on-card">{lead.contactName}</p>
+                  {lead.loggedAt && (
+                    <span className="font-label text-label-sm text-on-surface-variant tabular-nums">
+                      {lead.loggedAt}
+                    </span>
+                  )}
+                </div>
+                <p className="font-body text-body-sm text-on-surface-variant">
+                  {[lead.organization, lead.phone].filter(Boolean).join(' · ')}
+                </p>
+                {lead.interest && (
+                  <p className="font-body text-body-sm text-primary mt-1">
+                    Interest: {lead.interest}
+                  </p>
+                )}
               </div>
-              <p className="font-body text-body-sm text-on-surface-variant">
-                {lead.organization} · {lead.phone}
-              </p>
-              <p className="font-body text-body-sm text-primary mt-1">
-                Interest: {lead.interest}
-              </p>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
         <button
           type="button"
           onClick={() => openSheet({ type: 'new-lead' })}
@@ -507,27 +923,57 @@ export const ActionSheets: React.FC = () => {
   }
 
   if (activeSheet.type === 'new-task') {
+    const effectiveAssigneeName = canAssignOthers
+      ? newTaskAssignee
+      : state.me.name || newTaskAssignee;
+    const matchedAssignee = assigneeOptions.find(
+      (opt) => opt.name.trim().toLowerCase() === effectiveAssigneeName.trim().toLowerCase()
+    );
+    const resolvedAid =
+      matchedAssignee?.id ||
+      (effectiveAssigneeName.trim().toLowerCase() === state.me.name.trim().toLowerCase()
+        ? state.me.id
+        : '');
+    const resolvedDept =
+      newTaskDept.trim() ||
+      matchedAssignee?.dept ||
+      (state.me.sdept || state.me.dept || '').trim();
+    const calendarHref = buildTaskGoogleCalendarUrl(newTaskTitle, newTaskDue);
+
     return (
       <SheetContainer
-        title="New task"
-        subtitle="Field Marketing Work Board"
+        title={canAssignOthers ? 'New task' : 'Request task'}
+        subtitle={
+          canAssignOthers
+            ? state.me.dept
+              ? `${state.me.dept} Work Board`
+              : 'Work Board'
+            : 'Proposed for your Work Board · supervisor guidance'
+        }
         onClose={closeSheet}
       >
         <form
           className="flex flex-col gap-3.5"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!newTaskTitle.trim()) return;
-            createTask({
+            const ok = await createTask({
+              dept: resolvedDept,
               title: newTaskTitle.trim(),
-              assignee: newTaskAssignee,
-              priority: newTaskPriority,
-              dueLabel: newTaskDue,
-              isMilestone: newTaskMilestone,
-              description: newTaskDesc.trim() || 'Added from LCG Team Hub Work Board.',
+              desc: newTaskDesc.trim(),
+              aid: resolvedAid,
+              prio: newTaskPriority,
+              due: newTaskDue.trim(),
+              project: newTaskProject.trim(),
+              milestone: newTaskMilestone,
             });
-            setNewTaskTitle('');
-            setNewTaskDesc('');
+            if (ok) {
+              setNewTaskTitle('');
+              setNewTaskDue(getActionSheetTodayIso());
+              setNewTaskProject('');
+              setNewTaskMilestone(false);
+              setNewTaskDesc('');
+            }
           }}
         >
           <label className="flex flex-col gap-1">
@@ -535,74 +981,173 @@ export const ActionSheets: React.FC = () => {
             <input
               type="text"
               required
-              placeholder="e.g., Confirm Wuse II billboard placement"
+              placeholder="Enter task title"
               value={newTaskTitle}
               onChange={(e) => setNewTaskTitle(e.target.value)}
-              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
+              disabled={isSyncing}
+              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
             />
           </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1">
-              <span className="font-label text-label-md text-on-surface-variant">Assignee</span>
-              <select
-                value={newTaskAssignee}
-                onChange={(e) => setNewTaskAssignee(e.target.value)}
-                className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
-              >
-                <option value="Ene Blessing">Ene Blessing</option>
-                <option value="Peace Olawuyi">Peace Olawuyi</option>
-                <option value="Julius Falegbe">Julius Falegbe</option>
-                <option value="Faith Akowe">Faith Akowe</option>
-                <option value="Musa Ibrahim">Musa Ibrahim</option>
-              </select>
-            </label>
+          <div className={`grid gap-3 ${canAssignOthers ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {canAssignOthers && (
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-md text-on-surface-variant">Assignee</span>
+                <select
+                  value={newTaskAssignee}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setNewTaskAssignee(nextName);
+                    const opt = assigneeOptions.find((a) => a.name === nextName);
+                    if (opt?.dept) setNewTaskDept(opt.dept);
+                  }}
+                  disabled={isSyncing}
+                  className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+                >
+                  {assigneeOptions.length === 0 ? (
+                    <option value="">Unassigned</option>
+                  ) : (
+                    assigneeOptions.map((person) => (
+                      <option key={`${person.id}-${person.name}`} value={person.name}>
+                        {person.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </label>
+            )}
             <label className="flex flex-col gap-1">
               <span className="font-label text-label-md text-on-surface-variant">Priority</span>
               <select
                 value={newTaskPriority}
                 onChange={(e) => setNewTaskPriority(e.target.value as TaskPriority)}
-                className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
+                disabled={isSyncing}
+                className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
               >
                 <option value="Normal">Normal</option>
                 <option value="High">High</option>
               </select>
             </label>
           </div>
-          <label className="flex flex-col gap-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {roleTier === 'management' && (
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-md text-on-surface-variant">
+                  Department
+                </span>
+                <input
+                  type="text"
+                  placeholder="Department"
+                  value={newTaskDept}
+                  onChange={(e) => setNewTaskDept(e.target.value)}
+                  disabled={isSyncing}
+                  className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+                />
+              </label>
+            )}
+            <label
+              className={`flex flex-col gap-1 ${roleTier === 'management' ? '' : 'sm:col-span-2'}`}
+            >
+              <span className="font-label text-label-md text-on-surface-variant">Branch / Project</span>
+              <input
+                type="text"
+                placeholder="Branch or project (optional)"
+                value={newTaskProject}
+                onChange={(e) => setNewTaskProject(e.target.value)}
+                disabled={isSyncing}
+                className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+              />
+            </label>
+          </div>
+          <div className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">Due date</span>
-            <input
-              type="text"
-              value={newTaskDue}
-              onChange={(e) => setNewTaskDue(e.target.value)}
-              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
-            />
-          </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value={newTaskDue}
+                onChange={(e) => setNewTaskDue(e.target.value)}
+                disabled={isSyncing}
+                aria-label="Task due date"
+                className="flex-1 min-w-[160px] min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface tabular-nums focus:border-primary focus:outline-none disabled:opacity-50"
+              />
+              <a
+                href={calendarHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center min-h-10 rounded-md px-3.5 py-2 bg-secondary-container text-on-secondary-container font-label text-label-md whitespace-nowrap shrink-0 hover:opacity-85 transition-opacity"
+              >
+                Add to Calendar
+              </a>
+            </div>
+          </div>
           <label className="flex items-center gap-2 py-1">
             <input
               type="checkbox"
               checked={newTaskMilestone}
               onChange={(e) => setNewTaskMilestone(e.target.checked)}
+              disabled={isSyncing}
               className="rounded border-outline text-primary focus:ring-primary"
             />
-            <span className="font-body text-body-sm text-on-card">
-              Part of Q4 lead generation milestone
-            </span>
+            <span className="font-body text-body-sm text-on-card">Mark as milestone</span>
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">Notes</span>
             <textarea
               rows={2}
-              placeholder="Optional scope or checklist..."
+              placeholder="Optional notes..."
               value={newTaskDesc}
               onChange={(e) => setNewTaskDesc(e.target.value)}
-              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
+              disabled={isSyncing}
+              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
             />
           </label>
+          <div className="flex flex-col gap-2 rounded-md border border-outline-variant bg-surface p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-label-md text-on-surface-variant">
+                Supporting Document
+              </span>
+              <input
+                ref={taskSheetFileInputRef}
+                type="file"
+                className="hidden"
+                onChange={(e) => void handleTaskSheetFileSelected(e)}
+              />
+              <button
+                type="button"
+                disabled={isUploadingTaskFile || isSyncing}
+                onClick={() => taskSheetFileInputRef.current?.click()}
+                className="min-h-8 rounded-md px-3 py-1.5 bg-secondary-container text-on-secondary-container font-label text-label-md whitespace-nowrap shrink-0 hover:opacity-85 disabled:opacity-50"
+              >
+                {isUploadingTaskFile ? 'Uploading...' : 'Upload Document'}
+              </button>
+            </div>
+            {taskUploadError && (
+              <p role="alert" className="font-body text-body-sm text-error">
+                {taskUploadError}
+              </p>
+            )}
+            {uploadedTaskDocs.length > 0 && (
+              <ul className="flex flex-col gap-1">
+                {uploadedTaskDocs.slice(0, 3).map((doc, i) => (
+                  <li key={`${doc.url}-${i}`} className="text-body-sm truncate">
+                    <a
+                      href={doc.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-label text-label-md text-primary underline hover:opacity-80"
+                    >
+                      {doc.name}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           <button
             type="submit"
-            className="w-full min-h-11 bg-primary text-on-primary rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity"
+            disabled={isSyncing}
+            className="w-full min-h-11 bg-primary text-on-primary rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity disabled:opacity-50"
           >
-            Create task
+            {isSyncing ? 'Saving...' : canAssignOthers ? 'Create task' : 'Submit task request'}
           </button>
         </form>
       </SheetContainer>
@@ -610,13 +1155,13 @@ export const ActionSheets: React.FC = () => {
   }
 
   if (activeSheet.type === 'review-approval') {
-    const item = state.approvals.find((a) => a.id === activeSheet.approvalId);
+    const item = state.inbox.find((a) => a.id === activeSheet.approvalId);
     if (!item) return null;
 
     return (
       <SheetContainer
         title={item.title}
-        subtitle={`${item.staffName} · ${item.submittedAt}`}
+        subtitle={[item.who || item.staffName, item.submittedAt].filter(Boolean).join(' · ') || undefined}
         onClose={closeSheet}
       >
         <div className="flex flex-col gap-4">
@@ -624,7 +1169,7 @@ export const ActionSheets: React.FC = () => {
             <p className="font-label text-label-md text-on-surface-variant">
               {item.kind === 'report' ? 'Submitted report' : 'Request details'}
             </p>
-            <p className="font-body text-body-md text-on-surface">{item.details}</p>
+            <p className="font-body text-body-md text-on-surface">{item.what || item.details}</p>
             {item.location && (
               <p className="font-body text-body-sm text-on-surface-variant">
                 Location: {item.location}
@@ -648,15 +1193,17 @@ export const ActionSheets: React.FC = () => {
           <div className="flex gap-2.5">
             <button
               type="button"
-              onClick={() => decideApproval(item.id, 'declined', hodNote.trim() || undefined)}
-              className="flex-1 min-h-11 bg-error-container text-on-error-container rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity"
+              disabled={isSyncing}
+              onClick={() => void decideApproval(item.id, 'declined', hodNote.trim())}
+              className="flex-1 min-h-11 bg-error-container text-on-error-container rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity disabled:opacity-50"
             >
               {item.kind === 'report' ? 'Request revision' : 'Decline'}
             </button>
             <button
               type="button"
-              onClick={() => decideApproval(item.id, 'approved', hodNote.trim() || undefined)}
-              className="flex-1 min-h-11 bg-primary text-on-primary rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity"
+              disabled={isSyncing}
+              onClick={() => void decideApproval(item.id, 'approved', hodNote.trim())}
+              className="flex-1 min-h-11 bg-primary text-on-primary rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity disabled:opacity-50"
             >
               {item.kind === 'report' ? 'Verify report' : 'Approve'}
             </button>
@@ -667,76 +1214,21 @@ export const ActionSheets: React.FC = () => {
   }
 
   if (activeSheet.type === 'team-roster') {
-    const members =
-      rosterFilter === 'all'
-        ? state.teamRoster
-        : state.teamRoster.filter((m) => m.status === rosterFilter);
-
-    const tabs: { id: RosterStatus | 'all'; label: string }[] = [
-      { id: 'all', label: `All (${state.teamRoster.length})` },
-      {
-        id: 'present',
-        label: `Present (${state.teamRoster.filter((m) => m.status === 'present').length})`,
-      },
-      {
-        id: 'late',
-        label: `Late (${state.teamRoster.filter((m) => m.status === 'late').length})`,
-      },
-      {
-        id: 'out-on-site',
-        label: `Out (${state.teamRoster.filter((m) => m.status === 'out-on-site').length})`,
-      },
-    ];
-
+    const hasRosterLocation = state.teamRoster.some((m) =>
+      Boolean(normalizeBranchLocationLabel(m.location))
+    );
+    const scopedRoster = state.teamRoster.filter((m) =>
+      matchesBranchLocation(m.location, selectedLocation, hasRosterLocation)
+    );
     return (
-      <SheetContainer
-        title="Your team today"
-        subtitle="Field Marketing attendance · Tuesday 24 November"
+      <TeamRosterModal
+        teamRoster={scopedRoster}
+        dept={state.me.dept}
+        dateLabel={state.dateLabel}
+        rosterFilter={rosterFilter}
+        onFilterChange={setRosterFilter}
         onClose={closeSheet}
-      >
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap gap-1.5">
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setRosterFilter(tab.id)}
-                className={`rounded-full px-3 py-1.5 font-label text-label-md transition-colors ${
-                  rosterFilter === tab.id
-                    ? 'bg-primary text-on-primary'
-                    : 'bg-secondary-container text-on-secondary-container'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-col divide-y divide-outline-variant">
-            {members.map((member) => (
-              <div key={member.id} className="py-2.5 flex items-center justify-between gap-3">
-                <div>
-                  <p className="font-body text-body-md font-semibold text-on-card">{member.name}</p>
-                  <p className="font-body text-body-sm text-on-surface-variant">
-                    {member.role} · {member.note}
-                  </p>
-                </div>
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-0.5 font-label text-label-sm tabular-nums ${
-                    member.status === 'present'
-                      ? 'bg-success-container text-on-success-container'
-                      : member.status === 'late'
-                        ? 'bg-warning-container text-on-warning-container'
-                        : 'bg-secondary-container text-on-secondary-container'
-                  }`}
-                >
-                  {member.timeLabel}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </SheetContainer>
+      />
     );
   }
 
@@ -747,29 +1239,44 @@ export const ActionSheets: React.FC = () => {
     const statuses: TaskStatus[] = [
       'To do',
       'In progress',
-      'Waiting for review',
       'Blocked',
+      'Pending review',
       'Done',
     ];
 
     return (
       <SheetContainer
         title={task.title}
-        subtitle={`${task.milestoneName} · ${task.dueLabel}`}
+        subtitle={[task.milestoneName, task.dueLabel].filter(Boolean).join(' · ') || undefined}
         onClose={closeSheet}
       >
         <div className="flex flex-col gap-4">
-          <p className="font-body text-body-md text-on-card">{task.description}</p>
+          {task.description && (
+            <p className="font-body text-body-md text-on-card">{task.description}</p>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1">
               <span className="font-label text-label-md text-on-surface-variant">Status</span>
               <select
-                value={task.status}
-                onChange={(e) =>
-                  updateTask(task.id, { status: e.target.value as TaskStatus })
-                }
-                className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none"
+                value={showTaskCompletionForm ? 'Done' : task.status}
+                disabled={isSyncing}
+                onChange={(e) => {
+                  const nextStatus = e.target.value as TaskStatus;
+                  if (nextStatus === 'Done') {
+                    setCompletionError(null);
+                    setShowTaskCompletionForm(true);
+                    return;
+                  }
+                  setShowTaskCompletionForm(false);
+                  setCompletionError(null);
+                  void updateTask({
+                    tid: task.id,
+                    note: 'Status changed to ' + nextStatus,
+                    newStatus: nextStatus,
+                  });
+                }}
+                className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
               >
                 {statuses.map((st) => (
                   <option key={st} value={st}>
@@ -779,30 +1286,213 @@ export const ActionSheets: React.FC = () => {
               </select>
             </label>
 
-            <label className="flex flex-col gap-1">
-              <span className="font-label text-label-md text-on-surface-variant">Assignee</span>
-              <select
-                value={task.assignee}
-                onChange={(e) => updateTask(task.id, { assignee: e.target.value })}
-                className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none"
-              >
-                <option value="Ene Blessing">Ene Blessing</option>
-                <option value="Peace Olawuyi">Peace Olawuyi</option>
-                <option value="Julius Falegbe">Julius Falegbe</option>
-                <option value="Faith Akowe">Faith Akowe</option>
-                <option value="Musa Ibrahim">Musa Ibrahim</option>
-              </select>
-            </label>
+            {canAssignOthers ? (
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-md text-on-surface-variant">Assignee</span>
+                <select
+                  value={task.assignee}
+                  disabled={isSyncing}
+                  onChange={(e) =>
+                    void updateTask({
+                      tid: task.id,
+                      note: `Reassigned to ${e.target.value}`,
+                      assignee: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+                >
+                  {Array.from(
+                    new Set([task.assignee, ...assigneeOptions.map((o) => o.name)].filter(Boolean))
+                  ).map((person) => (
+                    <option key={person} value={person}>
+                      {person}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <div className="flex flex-col gap-1">
+                <span className="font-label text-label-md text-on-surface-variant">Assignee</span>
+                <div className="w-full rounded-md border border-outline-variant bg-surface px-3 py-2 text-body-sm text-on-surface-variant">
+                  {task.assignee || state.me.name || 'Unassigned'}
+                </div>
+              </div>
+            )}
           </div>
 
-          {task.status !== 'Done' && (
+          {showTaskCompletionForm && (
+            <form
+              className="rounded-md border border-primary/25 bg-surface p-3.5 flex flex-col gap-3"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setCompletionError(null);
+                const workDone = completionWorkDone.trim();
+                const result = completionResult.trim();
+                const nextSteps = completionNextSteps.trim();
+                if (!workDone || !result || !nextSteps) {
+                  setCompletionError('Work Done, Result, and Next Steps are all required.');
+                  return;
+                }
+                const ok = await updateTask({
+                  tid: task.id,
+                  done: true,
+                  rw: workDone,
+                  rr: result,
+                  rn: nextSteps,
+                  newStatus: 'Pending review',
+                });
+                if (ok) {
+                  setCompletionWorkDone('');
+                  setCompletionResult('');
+                  setCompletionNextSteps('');
+                  setShowTaskCompletionForm(false);
+                }
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-title text-title-sm text-on-card">Submit Task Completion</h3>
+                <span className="font-label text-label-sm text-on-surface-variant">
+                  Moves to Pending review
+                </span>
+              </div>
+
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-md text-on-surface-variant">
+                  Work Done
+                </span>
+                <textarea
+                  rows={2}
+                  required
+                  disabled={isSyncing}
+                  placeholder="Describe the work completed..."
+                  value={completionWorkDone}
+                  onChange={(e) => setCompletionWorkDone(e.target.value)}
+                  className="w-full rounded-md border border-outline bg-card px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-md text-on-surface-variant">Result</span>
+                <textarea
+                  rows={2}
+                  required
+                  disabled={isSyncing}
+                  placeholder="What was the outcome or deliverable?"
+                  value={completionResult}
+                  onChange={(e) => setCompletionResult(e.target.value)}
+                  className="w-full rounded-md border border-outline bg-card px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-md text-on-surface-variant">
+                  Next Steps
+                </span>
+                <textarea
+                  rows={2}
+                  required
+                  disabled={isSyncing}
+                  placeholder="Any follow-up actions or handover notes..."
+                  value={completionNextSteps}
+                  onChange={(e) => setCompletionNextSteps(e.target.value)}
+                  className="w-full rounded-md border border-outline bg-card px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+                />
+              </label>
+
+              {completionError && (
+                <p role="alert" className="font-body text-body-sm text-error">
+                  {completionError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={() => {
+                    setShowTaskCompletionForm(false);
+                    setCompletionError(null);
+                  }}
+                  className="min-h-9 rounded-md px-3.5 py-2 bg-secondary-container text-on-secondary-container font-label text-label-md hover:opacity-85 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSyncing}
+                  className="min-h-9 rounded-md px-4 py-2 bg-primary text-on-primary font-label text-label-md hover:opacity-90 disabled:opacity-50"
+                >
+                  {isSyncing ? 'Submitting...' : 'Submit for Review'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {task.status !== 'Done' && !showTaskCompletionForm && (
+              <button
+                type="button"
+                disabled={isSyncing}
+                onClick={() => {
+                  setCompletionError(null);
+                  setShowTaskCompletionForm(true);
+                }}
+                className="flex-1 min-h-10 bg-success-container text-on-success-container rounded-md px-4 py-2 font-label text-label-lg hover:opacity-90 transition-opacity whitespace-nowrap disabled:opacity-50"
+              >
+                Mark task as Done
+              </button>
+            )}
+            <a
+              href={buildTaskGoogleCalendarUrl(task.title, task.dueLabel)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center min-h-10 rounded-md px-3.5 py-2 bg-secondary-container text-on-secondary-container font-label text-label-md whitespace-nowrap shrink-0 hover:opacity-85 transition-opacity"
+            >
+              Add to Calendar
+            </a>
+            <input
+              ref={taskSheetFileInputRef}
+              type="file"
+              className="hidden"
+              onChange={(e) => void handleTaskSheetFileSelected(e)}
+            />
             <button
               type="button"
-              onClick={() => updateTask(task.id, { status: 'Done' })}
-              className="w-full min-h-10 bg-success-container text-on-success-container rounded-md px-4 py-2 font-label text-label-lg hover:opacity-90 transition-opacity"
+              disabled={isUploadingTaskFile}
+              onClick={() => taskSheetFileInputRef.current?.click()}
+              className="min-h-10 rounded-md px-3.5 py-2 bg-surface border border-outline text-on-card font-label text-label-md whitespace-nowrap shrink-0 hover:bg-secondary-container transition-colors disabled:opacity-50"
             >
-              Mark task as Done
+              {isUploadingTaskFile ? 'Uploading...' : 'Upload Document'}
             </button>
+          </div>
+
+          {taskUploadError && (
+            <p role="alert" className="font-body text-body-sm text-error">
+              {taskUploadError}
+            </p>
+          )}
+
+          {uploadedTaskDocs.length > 0 && (
+            <div className="bg-surface rounded-md border border-outline-variant p-3 flex flex-col gap-1.5">
+              <span className="font-label text-label-md text-on-surface-variant">
+                Uploaded Documents ({uploadedTaskDocs.length})
+              </span>
+              {uploadedTaskDocs.map((doc, idx) => (
+                <div key={`${doc.url}-${idx}`} className="flex items-center justify-between gap-2 text-body-sm">
+                  <a
+                    href={doc.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-label text-label-md text-primary underline truncate hover:opacity-80"
+                  >
+                    {doc.name}
+                  </a>
+                  <span className="text-label-sm text-on-surface-variant tabular-nums shrink-0">
+                    {doc.uploadedAt}
+                  </span>
+                </div>
+              ))}
+            </div>
           )}
 
           {/* Comments / Activity */}
@@ -830,25 +1520,32 @@ export const ActionSheets: React.FC = () => {
 
             <form
               className="flex gap-2 mt-1"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 if (!taskComment.trim()) return;
-                addTaskComment(task.id, 'Ene Blessing', taskComment.trim());
-                setTaskComment('');
+                const ok = await updateTask({
+                  tid: task.id,
+                  note: taskComment.trim(),
+                });
+                if (ok) {
+                  setTaskComment('');
+                }
               }}
             >
               <input
                 type="text"
+                disabled={isSyncing}
                 placeholder="Post a progress update..."
                 value={taskComment}
                 onChange={(e) => setTaskComment(e.target.value)}
-                className="flex-1 rounded-md border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none"
+                className="flex-1 rounded-md border border-outline bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
               />
               <button
                 type="submit"
-                className="shrink-0 bg-primary text-on-primary rounded-md px-3.5 py-2 font-label text-label-md hover:opacity-90"
+                disabled={isSyncing}
+                className="shrink-0 bg-primary text-on-primary rounded-md px-3.5 py-2 font-label text-label-md hover:opacity-90 disabled:opacity-50"
               >
-                Post
+                {isSyncing ? 'Posting...' : 'Post'}
               </button>
             </form>
           </div>
@@ -858,78 +1555,48 @@ export const ActionSheets: React.FC = () => {
   }
 
   if (activeSheet.type === 'kpi-detail') {
+    const fmtPct = (v: number | string | null | undefined) => {
+      if (v === null || v === undefined || v === '') return '--';
+      const s = String(v).trim();
+      return s.endsWith('%') ? s : `${s}%`;
+    };
+
     const kpiDetails: Record<
       string,
-      { title: string; target: string; summary: string; weeks: { label: string; pct: number }[] }
+      { title: string; target: string; value: string; summary: string }
     > = {
       punctuality: {
         title: 'Punctuality',
-        target: 'Target: ≥ 90% sign-in before 09:00',
-        summary: 'Field Marketing averaged 08:49 sign-in across 9 team members in November.',
-        weeks: [
-          { label: 'Wk 1', pct: 91 },
-          { label: 'Wk 2', pct: 94 },
-          { label: 'Wk 3', pct: 92 },
-          { label: 'Wk 4', pct: 93 },
-        ],
+        target: 'Target: ≥ 90%',
+        value: fmtPct(state.metrics.punctuality),
+        summary:
+          fmtPct(state.metrics.punctuality) === '--'
+            ? 'No punctuality metric returned yet.'
+            : `${state.me.dept || 'Your team'} punctuality reported at ${fmtPct(state.metrics.punctuality)}.`,
       },
       attendance: {
         title: 'Attendance',
-        target: 'Target: ≥ 95% scheduled workdays',
-        summary: 'All 9 active team members are accounted for today (6 in office, 1 late, 2 on site).',
-        weeks: [
-          { label: 'Wk 1', pct: 95 },
-          { label: 'Wk 2', pct: 97 },
-          { label: 'Wk 3', pct: 96 },
-          { label: 'Wk 4', pct: 96 },
-        ],
+        target: 'Target: ≥ 95%',
+        value: fmtPct(state.metrics.attendance),
+        summary:
+          fmtPct(state.metrics.attendance) === '--'
+            ? 'No attendance metric returned yet.'
+            : `Attendance rate: ${fmtPct(state.metrics.attendance)}. Today: ${state.teamToday.present} present, ${state.teamToday.late} late, ${state.teamToday.out} out on site.`,
       },
       'tasks-on-time': {
         title: 'Tasks on time',
-        target: 'Target: ≥ 85% delivered by due date',
-        summary: 'Closing blocked Q4 deliverables will bring Field Marketing back onto target.',
-        weeks: [
-          { label: 'Wk 1', pct: 84 },
-          { label: 'Wk 2', pct: 81 },
-          { label: 'Wk 3', pct: 76 },
-          { label: 'Wk 4', pct: 78 },
-        ],
+        target: 'Target: ≥ 85%',
+        value: fmtPct(state.metrics.tasksOnTime),
+        summary:
+          fmtPct(state.metrics.tasksOnTime) === '--'
+            ? 'No tasks-on-time metric returned yet.'
+            : `${fmtPct(state.metrics.tasksOnTime)} of tracked deliverables completed on schedule.`,
       },
       'overdue-tasks': {
         title: 'Overdue tasks',
-        target: 'Target: ≤ 2 overdue items',
-        summary:
-          'Primary blocker is Prepare the listing brochure (6 days overdue). Open Work Board to update or clear it.',
-        weeks: [
-          { label: 'Wk 1', pct: 20 },
-          { label: 'Wk 2', pct: 35 },
-          { label: 'Wk 3', pct: 55 },
-          { label: 'Wk 4', pct: 45 },
-        ],
-      },
-      'approval-time': {
-        title: 'Approval time',
-        target: 'Target: ≤ 24 h HOD turnaround',
-        summary: 'Julius Falegbe is averaging 19 h turnaround across outdoor and late requests.',
-        weeks: [
-          { label: 'Wk 1', pct: 82 },
-          { label: 'Wk 2', pct: 79 },
-          { label: 'Wk 3', pct: 88 },
-          { label: 'Wk 4', pct: 90 },
-        ],
-      },
-      'policy-read': {
-        title: 'Policy read',
-        target: 'Target: ≥ 90% acknowledged v1.0',
-        summary: state.handbookAcknowledged
-          ? 'Ene Blessing has acknowledged v1.0, lifting team compliance above target.'
-          : '1 team acknowledgment remaining for Staff Policy Handbook v1.0.',
-        weeks: [
-          { label: 'Wk 1', pct: 62 },
-          { label: 'Wk 2', pct: 74 },
-          { label: 'Wk 3', pct: 85 },
-          { label: 'Wk 4', pct: state.handbookAcknowledged ? 92 : 85 },
-        ],
+        target: 'Target: 0 overdue',
+        value: String(state.metrics.overdueTasks ?? 0),
+        summary: `${state.metrics.overdueTasks ?? 0} overdue ${(state.metrics.overdueTasks ?? 0) === 1 ? 'task' : 'tasks'} currently flagged.`,
       },
     };
 
@@ -938,30 +1605,13 @@ export const ActionSheets: React.FC = () => {
     return (
       <SheetContainer title={info.title} subtitle={info.target} onClose={closeSheet}>
         <div className="flex flex-col gap-4">
-          <p className="font-body text-body-md text-on-card">{info.summary}</p>
-          <div className="bg-surface rounded-md p-4 flex flex-col gap-3">
-            <p className="font-label text-label-md text-on-surface-variant">
-              November weekly trend
-            </p>
-            <div className="grid grid-cols-4 gap-3 items-end h-28 pt-2">
-              {info.weeks.map((wk) => (
-                <div key={wk.label} className="flex flex-col items-center gap-1.5 h-full justify-end">
-                  <span className="font-label text-label-sm text-on-card tabular-nums">
-                    {wk.pct}%
-                  </span>
-                  <div className="w-full max-w-[36px] bg-secondary-container rounded-sm overflow-hidden h-16 flex items-end">
-                    <div
-                      className="w-full bg-primary rounded-sm"
-                      style={{ height: `${wk.pct}%` }}
-                    />
-                  </div>
-                  <span className="font-label text-label-sm text-on-surface-variant">
-                    {wk.label}
-                  </span>
-                </div>
-              ))}
-            </div>
+          <div className="bg-surface rounded-md p-4 border border-outline-variant flex items-baseline justify-between">
+            <span className="font-label text-label-md text-on-surface-variant">Current metric</span>
+            <span className="font-metric text-metric-md text-on-card tabular-nums">
+              {info.value}
+            </span>
           </div>
+          <p className="font-body text-body-md text-on-card">{info.summary}</p>
         </div>
       </SheetContainer>
     );

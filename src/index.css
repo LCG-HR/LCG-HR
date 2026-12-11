@@ -1,33 +1,33 @@
 @import "tailwindcss";
 
 @theme {
-  --color-primary: #1B2F4B;
+  --color-primary: #047371;
   --color-on-primary: #FFFFFF;
-  --color-accent: #F2A31B;
-  --color-on-accent: #1B2F4B;
-  --color-secondary: #5F84A6;
-  --color-on-secondary: #181818;
-  --color-secondary-container: #E5ECF4;
-  --color-on-secondary-container: #1B2F4B;
-  --color-surface: #F3F5F8;
-  --color-on-surface: #1B2F4B;
-  --color-on-surface-variant: #5A6B80;
+  --color-accent: #84BD22;
+  --color-on-accent: #0B3328;
+  --color-secondary: #2B8D8B;
+  --color-on-secondary: #FFFFFF;
+  --color-secondary-container: #DFF1EE;
+  --color-on-secondary-container: #084847;
+  --color-surface: #F4F9F8;
+  --color-on-surface: #0F2F2E;
+  --color-on-surface-variant: #4B6A69;
   --color-card: #FFFFFF;
-  --color-on-card: #1B2F4B;
-  --color-outline: #DDE3EA;
-  --color-outline-variant: #EEF1F5;
-  --color-success: #1F7A4D;
+  --color-on-card: #0F2F2E;
+  --color-outline: #CFE2DF;
+  --color-outline-variant: #E6F0EE;
+  --color-success: #157A52;
   --color-on-success: #FFFFFF;
-  --color-success-container: #DFF1E6;
-  --color-on-success-container: #1F7A4D;
-  --color-warning: #6B4A00;
+  --color-success-container: #DCF4E8;
+  --color-on-success-container: #125E3F;
+  --color-warning: #8A5300;
   --color-on-warning: #FFFFFF;
-  --color-warning-container: #FDECC8;
-  --color-on-warning-container: #6B4A00;
-  --color-error: #B3261E;
+  --color-warning-container: #FEF1D2;
+  --color-on-warning-container: #7A4900;
+  --color-error: #B91C1C;
   --color-on-error: #FFFFFF;
-  --color-error-container: #F9DEDA;
-  --color-on-error-container: #9A1C14;
+  --color-error-container: #FEE2E2;
+  --color-on-error-container: #991B1B;
 
   --radius-xs: 2px;
   --radius-sm: 6px;
@@ -43,16 +43,16 @@
   --spacing-section: 16px;
   --spacing-page-margin: 18px;
 
-  --font-display: "Source Serif 4", Georgia, serif;
-  --font-metric: "Source Serif 4", Georgia, serif;
-  --font-headline: "Source Serif 4", Georgia, serif;
-  --font-title: "Inter", system-ui, sans-serif;
-  --font-body: "Inter", system-ui, sans-serif;
-  --font-label: "Inter", system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-metric: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-headline: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-title: "DM Sans", system-ui, sans-serif;
+  --font-body: "DM Sans", system-ui, sans-serif;
+  --font-label: "DM Sans", system-ui, sans-serif;
 
   --text-display-sm: 28px;
   --text-display-sm--line-height: 32px;
-  --text-display-sm--letter-spacing: -0.25px;
+  --text-display-sm--letter-spacing: -0.3px;
   --text-display-sm--font-weight: 700;
 
   --text-metric-md: 26px;
