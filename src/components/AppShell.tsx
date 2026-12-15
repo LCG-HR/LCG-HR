@@ -1,18 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useHubStore } from '../store/useHubStore';
-import {
-  isSupervisorOrManagement,
-  type BranchLocationFilter,
-  type NavTab,
-} from '../types/hub';
-
-const LOGO_URL = '/assets/aistudio/image_cb3f6ac2.png';
-
-const LOCATION_OPTIONS: BranchLocationFilter[] = [
-  'All Branches',
-  'Jabi HQ',
-  'Hutu Outlet',
-];
+import { isSupervisorOrManagement, type NavTab } from '../types/hub';
 
 interface NavItemConfig {
   id: NavTab;
@@ -101,8 +89,30 @@ const NAV_ITEMS: NavItemConfig[] = [
     ),
   },
   {
-    id: 'pharmacies',
-    label: 'Pharmacies',
+    id: 'crm',
+    label: 'CRM',
+    renderIcon: () => (
+      <svg
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+      </svg>
+    ),
+  },
+  {
+    id: 'properties',
+    label: 'Properties',
     renderIcon: () => (
       <svg
         width="20"
@@ -117,48 +127,7 @@ const NAV_ITEMS: NavItemConfig[] = [
       >
         <path d="M3 21h18" />
         <path d="M5 21V7l7-4 7 4v14" />
-        <path d="M12 9v6M9 12h6" />
-      </svg>
-    ),
-  },
-  {
-    id: 'skincare',
-    label: 'Skincare',
-    renderIcon: () => (
-      <svg
-        width="20"
-        height="20"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M12 3c2.5 3.5 5 6.3 5 9.5a5 5 0 0 1-10 0C7 9.3 9.5 6.5 12 3z" />
-        <path d="M12 13v4" />
-      </svg>
-    ),
-  },
-  {
-    id: 'inventory',
-    label: 'Inventory',
-    renderIcon: () => (
-      <svg
-        width="20"
-        height="20"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-        <path d="m3.3 7 8.7 5 8.7-5" />
-        <path d="M12 22V12" />
+        <path d="M9 9h1M14 9h1M9 13h1M14 13h1M10 21v-4h4v4" />
       </svg>
     ),
   },
@@ -188,8 +157,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     isKioskMode,
     session,
     state,
-    selectedLocation,
-    setSelectedLocation,
     setActiveTab,
     logout,
     toastMessage,
@@ -203,7 +170,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     clearUnreadBadge,
     pollAlertsNow,
   } = useHubStore();
-  const [logoError, setLogoError] = useState(false);
   const [isBellOpen, setIsBellOpen] = useState(false);
   const bellContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -264,33 +230,30 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             type="button"
             onClick={() => session && setActiveTab('home')}
             className="flex items-center gap-2.5 text-left shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded-sm"
-            aria-label="LeadGate Rx Home"
+            aria-label="LCG Team Hub — LeadCity Global Limited"
           >
-            {!logoError ? (
-              <img
-                src={LOGO_URL}
-                alt="LeadGate Rx Pharmacy and Stores"
-                className="h-9 w-auto object-contain"
-                referrerPolicy="no-referrer"
-                onError={() => setLogoError(true)}
-              />
-            ) : (
-              <span className="inline-flex items-center gap-2 whitespace-nowrap shrink-0">
-                <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-                  <path
-                    d="M14 2 4 6v7c0 6.5 4.3 11.4 10 13 5.7-1.6 10-6.5 10-13V6L14 2z"
-                    fill="#047371"
-                  />
-                  <path
-                    d="M12.5 8h3v3.5H19v3h-3.5V18h-3v-3.5H9v-3h3.5V8z"
-                    fill="#84BD22"
-                  />
-                </svg>
+            <span className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0">
+              <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+                <rect x="2" y="2" width="28" height="28" rx="6" fill="#1B2F4B" />
+                <path
+                  d="M8 23V12l5-3v14M13 23V9l6-3v17M19 23v-9l5 3v6"
+                  fill="none"
+                  stroke="#FFFFFF"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <rect x="6" y="23.5" width="20" height="2" rx="1" fill="#F2A31B" />
+              </svg>
+              <span className="flex flex-col leading-none">
                 <span className="font-display text-title-md font-bold text-primary tracking-tight whitespace-nowrap">
-                  LeadGate Rx
+                  LCG Team Hub
+                </span>
+                <span className="font-label text-[10px] text-on-surface-variant tracking-wide whitespace-nowrap mt-0.5">
+                  LeadCity Global Limited
                 </span>
               </span>
-            )}
+            </span>
           </button>
 
           {/* Desktop Navigation Links */}
@@ -333,26 +296,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </nav>
           )}
 
-          {/* Right Zone: Branch Location Filter, Notifications & Lock */}
+          {/* Right Zone: Notifications & Lock */}
           <div className="flex items-center gap-2 shrink-0">
-            {session && (
-              <label className="flex items-center shrink-0">
-                <span className="sr-only">Branch Location Filter</span>
-                <select
-                  aria-label="Filter by branch location"
-                  value={selectedLocation}
-                  onChange={(e) => setSelectedLocation(e.target.value as BranchLocationFilter)}
-                  className="min-h-9 max-w-[132px] sm:max-w-none rounded-md border border-outline bg-surface px-2.5 py-1.5 font-label text-label-md text-on-surface focus:border-primary focus:outline-none cursor-pointer"
-                >
-                  {LOCATION_OPTIONS.map((loc) => (
-                    <option key={loc} value={loc}>
-                      {loc}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
             {session && (
               <div ref={bellContainerRef} className="relative">
                 <button

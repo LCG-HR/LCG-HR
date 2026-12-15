@@ -4,8 +4,6 @@ import {
   OUTDOOR_PURPOSE_OPTIONS,
   getUserRoleTier,
   isSupervisorOrManagement,
-  matchesBranchLocation,
-  normalizeBranchLocationLabel,
   type RosterFilter,
   type RosterStatus,
   type TaskPriority,
@@ -287,8 +285,10 @@ const SheetContainer: React.FC<{
 export const ActionSheets: React.FC = () => {
   const {
     staffList,
+    locations,
+    isLoadingLocations,
+    loadLocations,
     state,
-    selectedLocation,
     activeSheet,
     isSyncing,
     uploadedTaskDocs,
@@ -354,9 +354,12 @@ export const ActionSheets: React.FC = () => {
   const [approvalEndDate, setApprovalEndDate] = useState(() => getActionSheetTodayIso());
   const [approvalReason, setApprovalReason] = useState('');
 
-  const [outdoorDest, setOutdoorDest] = useState('');
+  const [outdoorSelectedLoc, setOutdoorSelectedLoc] = useState<string>('__manual__');
+  const [outdoorManualDest, setOutdoorManualDest] = useState('');
   const [outdoorPurpose, setOutdoorPurpose] = useState<string>(OUTDOOR_PURPOSE_OPTIONS[0]);
   const [outdoorDate, setOutdoorDate] = useState(() => getActionSheetTodayIso());
+  const [outdoorStartTime, setOutdoorStartTime] = useState('');
+  const [outdoorEndTime, setOutdoorEndTime] = useState('');
   const [outdoorOfd, setOutdoorOfd] = useState(false);
 
   const [leadName, setLeadName] = useState('');
@@ -398,9 +401,13 @@ export const ActionSheets: React.FC = () => {
       setApprovalEndDate(todayIso);
       setApprovalReason('');
     } else if (activeSheet.type === 'request-outdoor') {
-      setOutdoorDest('');
+      void loadLocations(false);
+      setOutdoorSelectedLoc(locations.length > 0 ? locations[0] : '__manual__');
+      setOutdoorManualDest('');
       setOutdoorPurpose(OUTDOOR_PURPOSE_OPTIONS[0]);
       setOutdoorDate(getActionSheetTodayIso());
+      setOutdoorStartTime('');
+      setOutdoorEndTime('');
       setOutdoorOfd(false);
     } else if (activeSheet.type === 'team-roster') {
       setRosterFilter(normalizeRosterFilterValue(activeSheet.initialFilter));
@@ -421,7 +428,18 @@ export const ActionSheets: React.FC = () => {
       setNewTaskDue((prev) => prev || getActionSheetTodayIso());
       setTaskUploadError(null);
     }
-  }, [activeSheet, state.me.name, state.me.sdept, state.me.dept, assigneeOptions]);
+  }, [activeSheet, state.me.name, state.me.sdept, state.me.dept, assigneeOptions, loadLocations, locations]);
+
+  useEffect(() => {
+    if (
+      activeSheet.type === 'request-outdoor' &&
+      locations.length > 0 &&
+      outdoorSelectedLoc === '__manual__' &&
+      !outdoorManualDest.trim()
+    ) {
+      setOutdoorSelectedLoc(locations[0]);
+    }
+  }, [activeSheet.type, locations, outdoorSelectedLoc, outdoorManualDest]);
 
   const handleTaskSheetFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -519,7 +537,7 @@ export const ActionSheets: React.FC = () => {
   if (activeSheet.type === 'file-report') {
     return (
       <SheetContainer
-        title="File field report"
+        title="File site report"
         subtitle="Sent directly to your HOD for verification"
         onClose={closeSheet}
       >
@@ -537,11 +555,11 @@ export const ActionSheets: React.FC = () => {
         >
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">
-              Visit / Meeting
+              Site / Client
             </span>
             <input
               type="text"
-              placeholder="Enter visit or meeting location"
+              placeholder="Enter site or client location"
               value={reportLocation}
               onChange={(e) => setReportLocation(e.target.value)}
               required
@@ -550,12 +568,12 @@ export const ActionSheets: React.FC = () => {
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">
-              Key observations & discussion notes
+              Key observations &amp; discussion notes
             </span>
             <textarea
               rows={3}
               required
-              placeholder="Summarize client feedback, clinic/pharmacy observations, or follow-up requirements..."
+              placeholder="Summarize client feedback, site inspection observations, or follow-up requirements..."
               value={reportSummary}
               onChange={(e) => setReportSummary(e.target.value)}
               className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
@@ -704,50 +722,91 @@ export const ActionSheets: React.FC = () => {
   }
 
   if (activeSheet.type === 'request-outdoor') {
+    const showManualDestinationInput =
+      outdoorSelectedLoc === '__manual__' || locations.length === 0;
+    const resolvedDestination = showManualDestinationInput
+      ? outdoorManualDest.trim()
+      : outdoorSelectedLoc.trim();
+    const combinedTimeWindow =
+      outdoorStartTime && outdoorEndTime
+        ? `${outdoorStartTime} - ${outdoorEndTime}`
+        : outdoorStartTime
+          ? `From ${outdoorStartTime}`
+          : outdoorEndTime
+            ? `Until ${outdoorEndTime}`
+            : '';
+
     return (
       <SheetContainer
         title="Outdoor work request"
-        subtitle="Pharmacy visit, skincare consultation, or meeting clearance"
+        subtitle="Site inspection, field marketing, or client meeting clearance"
         onClose={closeSheet}
       >
         <form
           className="flex flex-col gap-3.5"
           onSubmit={async (e) => {
             e.preventDefault();
-            const trimmedDest = outdoorDest.trim();
-            if (!trimmedDest || !outdoorDate) return;
+            if (!resolvedDestination || !outdoorDate) return;
             const ok = await submitOutdoorRequest({
-              destination: trimmedDest,
+              destination: resolvedDestination,
               purpose: outdoorPurpose,
               date: outdoorDate,
+              timeWindow: combinedTimeWindow,
               ofd: outdoorOfd,
             });
             if (ok) {
-              setOutdoorDest('');
+              setOutdoorManualDest('');
+              setOutdoorStartTime('');
+              setOutdoorEndTime('');
             }
           }}
         >
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">
-              Destination / Branch
+              Destination / Site
             </span>
-            <input
-              type="text"
-              required
-              disabled={isSyncing}
-              placeholder="Enter destination, pharmacy, or outlet"
-              value={outdoorDest}
-              onChange={(e) => setOutdoorDest(e.target.value)}
-              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
-            />
+            <select
+              value={outdoorSelectedLoc}
+              disabled={isSyncing || isLoadingLocations}
+              onChange={(e) => setOutdoorSelectedLoc(e.target.value)}
+              className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+            >
+              {isLoadingLocations && locations.length === 0 && (
+                <option value="__manual__">Loading sites...</option>
+              )}
+              {locations.map((loc) => (
+                <option key={loc} value={loc}>
+                  {loc}
+                </option>
+              ))}
+              <option value="__manual__">Other (Enter manually)</option>
+            </select>
           </label>
+
+          {showManualDestinationInput && (
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-md text-on-surface-variant">
+                Custom Destination / Site
+              </span>
+              <input
+                type="text"
+                required
+                disabled={isSyncing}
+                placeholder="Enter estate, site, or client location"
+                value={outdoorManualDest}
+                onChange={(e) => setOutdoorManualDest(e.target.value)}
+                className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+              />
+            </label>
+          )}
+
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">Purpose</span>
             <select
               value={outdoorPurpose}
               disabled={isSyncing}
               onChange={(e) => setOutdoorPurpose(e.target.value)}
-              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+              className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
             >
               {OUTDOOR_PURPOSE_OPTIONS.map((opt) => (
                 <option key={opt} value={opt}>
@@ -756,6 +815,7 @@ export const ActionSheets: React.FC = () => {
               ))}
             </select>
           </label>
+
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">
               Date of Visit
@@ -766,9 +826,37 @@ export const ActionSheets: React.FC = () => {
               disabled={isSyncing}
               value={outdoorDate}
               onChange={(e) => setOutdoorDate(e.target.value)}
-              className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface tabular-nums focus:border-primary focus:outline-none disabled:opacity-50"
+              className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface tabular-nums focus:border-primary focus:outline-none disabled:opacity-50"
             />
           </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-md text-on-surface-variant">
+                Start Time (optional)
+              </span>
+              <input
+                type="time"
+                disabled={isSyncing}
+                value={outdoorStartTime}
+                onChange={(e) => setOutdoorStartTime(e.target.value)}
+                className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface tabular-nums focus:border-primary focus:outline-none disabled:opacity-50"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-md text-on-surface-variant">
+                End Time (optional)
+              </span>
+              <input
+                type="time"
+                disabled={isSyncing}
+                value={outdoorEndTime}
+                onChange={(e) => setOutdoorEndTime(e.target.value)}
+                className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface tabular-nums focus:border-primary focus:outline-none disabled:opacity-50"
+              />
+            </label>
+          </div>
+
           <label className="flex items-center gap-2 py-1">
             <input
               type="checkbox"
@@ -783,7 +871,7 @@ export const ActionSheets: React.FC = () => {
           </label>
           <button
             type="submit"
-            disabled={isSyncing}
+            disabled={isSyncing || !resolvedDestination}
             className="w-full min-h-11 bg-primary text-on-primary rounded-md px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-opacity mt-1 disabled:opacity-50"
           >
             {isSyncing ? 'Submitting...' : 'Request outdoor approval'}
@@ -851,11 +939,11 @@ export const ActionSheets: React.FC = () => {
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-md text-on-surface-variant">
-              Product / Service interest
+              Property / Estate interest
             </span>
             <input
               type="text"
-              placeholder="Enter product, pharmacy supply, or skincare service"
+              placeholder="Enter estate, plot, or property interest"
               value={leadInterest}
               onChange={(e) => setLeadInterest(e.target.value)}
               className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none"
@@ -1047,10 +1135,12 @@ export const ActionSheets: React.FC = () => {
             <label
               className={`flex flex-col gap-1 ${roleTier === 'management' ? '' : 'sm:col-span-2'}`}
             >
-              <span className="font-label text-label-md text-on-surface-variant">Branch / Project</span>
+              <span className="font-label text-label-md text-on-surface-variant">
+                Project / Estate
+              </span>
               <input
                 type="text"
-                placeholder="Branch or project (optional)"
+                placeholder="Project or estate (optional)"
                 value={newTaskProject}
                 onChange={(e) => setNewTaskProject(e.target.value)}
                 disabled={isSyncing}
@@ -1214,15 +1304,9 @@ export const ActionSheets: React.FC = () => {
   }
 
   if (activeSheet.type === 'team-roster') {
-    const hasRosterLocation = state.teamRoster.some((m) =>
-      Boolean(normalizeBranchLocationLabel(m.location))
-    );
-    const scopedRoster = state.teamRoster.filter((m) =>
-      matchesBranchLocation(m.location, selectedLocation, hasRosterLocation)
-    );
     return (
       <TeamRosterModal
-        teamRoster={scopedRoster}
+        teamRoster={state.teamRoster}
         dept={state.me.dept}
         dateLabel={state.dateLabel}
         rosterFilter={rosterFilter}

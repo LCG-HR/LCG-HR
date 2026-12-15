@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useHubStore } from '../store/useHubStore';
 import {
-  matchesBranchLocation,
-  normalizeBranchLocationLabel,
   type RequisitionCategory,
   type RequisitionItem,
   type RequisitionType,
@@ -27,11 +25,12 @@ const REQUISITION_TYPES: RequisitionType[] = [
 ];
 
 const REQUISITION_CATEGORIES: RequisitionCategory[] = [
-  'Raw Materials',
-  'Packaging',
-  'Logistics',
+  'Operations',
   'Marketing',
+  'Logistics',
+  'Site Maintenance',
   'Office Supplies',
+  'Legal & Documentation',
 ];
 
 function formatAmount(amount: number | string): string {
@@ -82,7 +81,6 @@ function matchesFilter(item: RequisitionItem, filter: ReqFilter): boolean {
 export const RequisitionsScreen: React.FC = () => {
   const {
     state,
-    selectedLocation,
     requisitions,
     isLoadingRequisitions,
     requisitionsError,
@@ -95,7 +93,7 @@ export const RequisitionsScreen: React.FC = () => {
   } = useHubStore();
 
   const [reqType, setReqType] = useState<RequisitionType>('Petty Cash');
-  const [reqCategory, setReqCategory] = useState<RequisitionCategory>('Raw Materials');
+  const [reqCategory, setReqCategory] = useState<RequisitionCategory>('Operations');
   const [reqDate, setReqDate] = useState<string>(() => getRequisitionTodayIso());
   const [amountInput, setAmountInput] = useState<string>('');
   const [purposeInput, setPurposeInput] = useState<string>('');
@@ -136,27 +134,14 @@ export const RequisitionsScreen: React.FC = () => {
     [isStaff, isSupervisor, isGM, isDirector]
   );
 
-  const hasAnyBranchLocation = useMemo(
-    () => requisitions.some((item) => Boolean(normalizeBranchLocationLabel(item.location))),
-    [requisitions]
-  );
-
-  const branchScopedRequisitions = useMemo(
-    () =>
-      requisitions.filter((item) =>
-        matchesBranchLocation(item.location, selectedLocation, hasAnyBranchLocation)
-      ),
-    [requisitions, selectedLocation, hasAnyBranchLocation]
-  );
-
   const pendingActionCount = useMemo(
-    () => branchScopedRequisitions.filter((item) => canApproveItem(item)).length,
-    [branchScopedRequisitions, canApproveItem]
+    () => requisitions.filter((item) => canApproveItem(item)).length,
+    [requisitions, canApproveItem]
   );
 
   const filteredRequisitions = useMemo(
-    () => branchScopedRequisitions.filter((item) => matchesFilter(item, statusFilter)),
-    [branchScopedRequisitions, statusFilter]
+    () => requisitions.filter((item) => matchesFilter(item, statusFilter)),
+    [requisitions, statusFilter]
   );
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -210,7 +195,7 @@ export const RequisitionsScreen: React.FC = () => {
       setNotesInput('');
       setReqDate(getRequisitionTodayIso());
       setReqType('Petty Cash');
-      setReqCategory('Raw Materials');
+      setReqCategory('Operations');
     }
   };
 
@@ -226,7 +211,7 @@ export const RequisitionsScreen: React.FC = () => {
   };
 
   const filterTabs: { id: ReqFilter; label: string }[] = [
-    { id: 'all', label: `All (${branchScopedRequisitions.length})` },
+    { id: 'all', label: `All (${requisitions.length})` },
     { id: 'pending', label: 'Pending' },
     { id: 'approved', label: 'Approved' },
     { id: 'rejected', label: 'Rejected' },
@@ -483,7 +468,7 @@ export const RequisitionsScreen: React.FC = () => {
               <div className="h-14 w-full rounded-md bg-secondary-container/70" />
               <div className="h-14 w-full rounded-md bg-secondary-container/70" />
             </div>
-          ) : branchScopedRequisitions.length === 0 ? (
+          ) : requisitions.length === 0 ? (
             <div className="bg-card text-on-card rounded-lg p-gutter-xl shadow-sm text-center">
               <p className="font-title text-title-sm text-on-card">No requisitions yet</p>
               <p className="font-body text-body-sm text-on-surface-variant mt-1">

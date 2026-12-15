@@ -1,11 +1,7 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { MyActivitiesCard } from '../components/MyActivitiesCard';
 import { useHubStore } from '../store/useHubStore';
-import {
-  isSupervisorOrManagement,
-  matchesBranchLocation,
-  normalizeBranchLocationLabel,
-} from '../types/hub';
+import { isSupervisorOrManagement } from '../types/hub';
 
 function parseInsightNumber(val: number | string | null | undefined): number | null {
   if (val === null || val === undefined || val === '') return null;
@@ -44,7 +40,6 @@ export const HomeStaffScreen: React.FC = () => {
     isKioskMode,
     isSyncing,
     state,
-    selectedLocation,
     businessInsights,
     isLoadingBusinessInsights,
     businessInsightsError,
@@ -61,22 +56,6 @@ export const HomeStaffScreen: React.FC = () => {
   } = useHubStore();
 
   const { me, signInTime, outdoorVisit, policies, leads, inbox, tasks, teamToday } = state;
-
-  const hasAnyMyItemLocation = useMemo(
-    () =>
-      state.myItems.some((item) =>
-        Boolean(normalizeBranchLocationLabel(item.location || item.loc))
-      ),
-    [state.myItems]
-  );
-
-  const scopedMyItems = useMemo(
-    () =>
-      state.myItems.filter((item) =>
-        matchesBranchLocation(item.location || item.loc, selectedLocation, hasAnyMyItemLocation)
-      ),
-    [state.myItems, selectedLocation, hasAnyMyItemLocation]
-  );
   const roleLabel = [me.role, me.sdept || me.dept].filter(Boolean).join(' · ') || 'Staff';
 
   const roleLower = me.role.trim().toLowerCase();
@@ -486,7 +465,7 @@ export const HomeStaffScreen: React.FC = () => {
                   {outdoorVisit.stage === 'on-site' &&
                     `In the field · Departed ${outdoorVisit.departedAt}`}
                   {outdoorVisit.stage === 'returned' &&
-                    `Returned to branch · ${outdoorVisit.returnedAt}`}
+                    `Returned to office · ${outdoorVisit.returnedAt}`}
                 </p>
                 <h2 className="font-headline text-headline-md text-on-primary text-balance">
                   {outdoorVisit.title}
@@ -496,9 +475,9 @@ export const HomeStaffScreen: React.FC = () => {
               <p className="font-body text-body-sm text-on-primary opacity-85 text-pretty">
                 {outdoorVisit.stage === 'approved' && 'Approved by your HOD. Tap when you leave.'}
                 {outdoorVisit.stage === 'on-site' &&
-                  'Your team status shows Field / Clinic. Tap below when you return to the branch.'}
+                  'Your team status shows Out on site. Tap below when you return to the office.'}
                 {outdoorVisit.stage === 'returned' &&
-                  'Visit completed. You can now file your field visit report.'}
+                  'Visit completed. You can now file your site visit report.'}
               </p>
 
               <footer className="mt-1 flex flex-col gap-2">
@@ -537,7 +516,7 @@ export const HomeStaffScreen: React.FC = () => {
                     onClick={() => openSheet({ type: 'file-report', location: outdoorVisit.title })}
                     className="block w-full min-h-11 bg-accent text-on-accent rounded-md px-3.5 py-2.5 text-center transition-opacity duration-120 ease-out hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   >
-                    <span className="font-label text-label-lg">File field report</span>
+                    <span className="font-label text-label-lg">File site report</span>
                   </button>
                 )}
               </footer>
@@ -545,7 +524,7 @@ export const HomeStaffScreen: React.FC = () => {
           )}
 
           {/* My Activities (Outdoor Activities & Exceptions) */}
-          <MyActivitiesCard items={scopedMyItems} />
+          <MyActivitiesCard items={state.myItems} />
 
           {/* Quick Actions Grid (Desktop) */}
           <section className="hidden md:grid grid-cols-2 gap-gutter-md items-stretch">
@@ -570,7 +549,7 @@ export const HomeStaffScreen: React.FC = () => {
                 Outdoor work
               </span>
               <span className="font-body text-body-sm text-on-surface-variant mt-0.5">
-                Pharmacy visit or meeting
+                Site visit or meeting
               </span>
             </button>
             <button
@@ -642,7 +621,7 @@ export const HomeStaffScreen: React.FC = () => {
                   className="bg-secondary-container text-on-secondary-container rounded-md p-gutter-md flex flex-col justify-center transition-opacity duration-120 hover:opacity-85"
                 >
                   <p className="font-metric text-metric-sm tabular-nums">{teamToday.out}</p>
-                  <p className="font-label text-label-md">Field / Clinic</p>
+                  <p className="font-label text-label-md">Out on site</p>
                 </button>
               </div>
             </section>
@@ -692,7 +671,7 @@ export const HomeStaffScreen: React.FC = () => {
                 <div className="flex justify-between items-center gap-gutter-md py-2.5 border-t border-outline-variant">
                   <div className="min-w-0">
                     <p className="font-body text-body-md font-semibold text-on-card">
-                      File your field report
+                      File your site report
                     </p>
                     <p className="font-body text-body-sm text-on-surface-variant truncate">
                       {outdoorVisit.title}
@@ -733,7 +712,7 @@ export const HomeStaffScreen: React.FC = () => {
                 Outdoor work
               </span>
               <span className="font-body text-body-sm text-on-surface-variant mt-0.5">
-                Pharmacy visit or meeting
+                Site visit or meeting
               </span>
             </button>
             <button

@@ -4,8 +4,6 @@ import {
   canCreateOrRequestTask,
   getUserRoleTier,
   isSupervisorOrManagement,
-  matchesBranchLocation,
-  normalizeBranchLocationLabel,
   type TaskStatus,
   type WorkFilter,
   type WorkTask,
@@ -29,7 +27,6 @@ function getStatusBadgeClasses(status: TaskStatus): string {
 export const WorkBoardScreen: React.FC = () => {
   const {
     state,
-    selectedLocation,
     staffList,
     uploadedTaskDocs,
     setWorkFilter,
@@ -108,26 +105,14 @@ export const WorkBoardScreen: React.FC = () => {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [state.tasks, staffList, supervisorDept, staffDeptById]);
 
-  const hasAnyTaskLocation = useMemo(
-    () =>
-      state.tasks.some((t) =>
-        Boolean(normalizeBranchLocationLabel(t.location || t.project || t.dept))
-      ),
-    [state.tasks]
-  );
-
   const scopedTasks = useMemo(() => {
-    const branchFiltered = state.tasks.filter((task) => {
-      const candidateLocation = task.location || task.project || task.dept;
-      return matchesBranchLocation(candidateLocation, selectedLocation, hasAnyTaskLocation);
-    });
     if (roleTier === 'staff') {
-      return branchFiltered.filter((task) => isMyTask(task));
+      return state.tasks.filter((task) => isMyTask(task));
     }
     if (roleTier === 'supervisor') {
-      if (!supervisorDept) return branchFiltered;
+      if (!supervisorDept) return state.tasks;
       const target = supervisorDept.toLowerCase();
-      return branchFiltered.filter((task) => {
+      return state.tasks.filter((task) => {
         const taskDept = getTaskDept(task);
         if (taskDept) return taskDept.toLowerCase() === target;
         return isMyTask(task);
@@ -135,13 +120,11 @@ export const WorkBoardScreen: React.FC = () => {
     }
     if (selectedDept !== 'ALL') {
       const target = selectedDept.toLowerCase();
-      return branchFiltered.filter((task) => getTaskDept(task).toLowerCase() === target);
+      return state.tasks.filter((task) => getTaskDept(task).toLowerCase() === target);
     }
-    return branchFiltered;
+    return state.tasks;
   }, [
     state.tasks,
-    selectedLocation,
-    hasAnyTaskLocation,
     roleTier,
     supervisorDept,
     selectedDept,

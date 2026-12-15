@@ -1,7 +1,6 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { MyActivitiesCard } from '../components/MyActivitiesCard';
 import { useHubStore } from '../store/useHubStore';
-import { matchesBranchLocation, normalizeBranchLocationLabel } from '../types/hub';
 
 export const HomeHodScreen: React.FC = () => {
   const {
@@ -9,7 +8,6 @@ export const HomeHodScreen: React.FC = () => {
     isKioskMode,
     isSyncing,
     state,
-    selectedLocation,
     openSheet,
     openTaskOnBoard,
     kioskSignIn,
@@ -20,18 +18,9 @@ export const HomeHodScreen: React.FC = () => {
   const { me, signInTime, inbox, teamToday } = state;
   const roleLabel = [me.role, me.dept].filter(Boolean).join(' · ') || 'Staff';
 
-  const hasAnyTaskLoc = useMemo(
-    () =>
-      state.tasks.some((t) =>
-        Boolean(normalizeBranchLocationLabel(t.location || t.project || t.dept))
-      ),
-    [state.tasks]
-  );
-
   const watchItems = state.tasks
     .filter(
       (t) =>
-        matchesBranchLocation(t.location || t.project || t.dept, selectedLocation, hasAnyTaskLoc) &&
         t.status !== 'Done' &&
         t.status !== 'Cancelled' &&
         (t.isOverdue ||
@@ -205,7 +194,7 @@ export const HomeHodScreen: React.FC = () => {
                 className="bg-secondary-container text-on-secondary-container rounded-md p-gutter-md flex flex-col justify-center transition-opacity duration-120 hover:opacity-85"
               >
                 <p className="font-metric text-metric-sm tabular-nums">{teamToday.out}</p>
-                <p className="font-label text-label-md">Field / Clinic</p>
+                <p className="font-label text-label-md">Out on site</p>
               </button>
             </div>
           </section>

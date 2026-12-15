@@ -7,14 +7,11 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { callGasApi } from '../lib/gasApi';
 import type {
   ActiveSheet,
   ApprovalKind,
-  BranchLocationFilter,
   BusinessInsights,
   ClientLead,
-  CreateSkincarePayload,
   CreateTaskSafePayload,
   CrmActivityItem,
   CrmActivityPayload,
@@ -24,7 +21,6 @@ import type {
   HubNotification,
   HubState,
   InboxItem,
-  InventoryItem,
   MyActivityItem,
   NavTab,
   OutdoorVisit,
@@ -34,7 +30,6 @@ import type {
   RequisitionItem,
   RequisitionType,
   ServerHubData,
-  SkincareRecord,
   StaffOption,
   TaskPriority,
   TaskStatus,
@@ -46,11 +41,7 @@ import type {
   WorkFilter,
   WorkTask,
 } from '../types/hub';
-import {
-  getUserRoleTier,
-  isSupervisorOrManagement,
-  normalizeOutdoorActivityTerm,
-} from '../types/hub';
+import { getUserRoleTier, isSupervisorOrManagement } from '../types/hub';
 
 function formatTodayLabel(): string {
   try {
@@ -103,6 +94,34 @@ const EMPTY_STATE: HubState = {
   myItems: [],
 };
 
+function runGas<T>(fnName: string, ...args: unknown[]): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const runner = window.google?.script?.run;
+    if (!runner) {
+      reject(new Error('Google Apps Script runtime unavailable. Open via Apps Script web app.'));
+      return;
+    }
+    const chained = runner
+      .withSuccessHandler((res: unknown) => resolve(res as T))
+      .withFailureHandler((err: unknown) => {
+        if (err instanceof Error) {
+          reject(err);
+        } else if (typeof err === 'object' && err !== null && 'message' in err) {
+          reject(new Error(String((err as { message: unknown }).message)));
+        } else {
+          reject(new Error(String(err || `Apps Script call "${fnName}" failed.`)));
+        }
+      });
+
+    const fn = chained[fnName];
+    if (typeof fn !== 'function') {
+      reject(new Error(`Server function "${fnName}" is not exposed on google.script.run.`));
+      return;
+    }
+    fn.apply(chained, args);
+  });
+}
+
 function normalizeStaffList(raw: unknown): StaffOption[] {
   const arr = Array.isArray(raw)
     ? raw
@@ -143,6 +162,49 @@ function normalizeStaffList(raw: unknown): StaffOption[] {
     .filter((item): item is StaffOption => item !== null);
 }
 
+function normalizeLocationsList(raw: unknown): string[] {
+  const parsed = parseMaybeJson(raw);
+  const arr = Array.isArray(parsed)
+    ? parsed
+    : typeof parsed === 'object' && parsed !== null
+      ? ((parsed as Record<string, unknown>).locations ??
+          (parsed as Record<string, unknown>).sites ??
+          (parsed as Record<string, unknown>).destinations ??
+          (parsed as Record<string, unknown>).data ??
+          (parsed as Record<string, unknown>).items ??
+          (parsed as Record<string, unknown>).rows ??
+          [])
+      : [];
+
+  if (!Array.isArray(arr)) return [];
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  arr.forEach((entry) => {
+    let val = '';
+    if (typeof entry === 'string') {
+      val = entry.trim();
+    } else if (typeof entry === 'object' && entry !== null) {
+      const obj = entry as Record<string, unknown>;
+      val = String(
+        obj.name ??
+          obj.title ??
+          obj.label ??
+          obj.location ??
+          obj.site ??
+          obj.destination ??
+          obj.estate ??
+          ''
+      ).trim();
+    }
+    if (val && !seen.has(val.toLowerCase())) {
+      seen.add(val.toLowerCase());
+      out.push(val);
+    }
+  });
+  return out;
+}
+
 function formatKindTitle(rawKind: string, kind: ApprovalKind): string {
   const trimmed = rawKind.trim();
   if (trimmed && !['late', 'outdoor', 'leave', 'report'].includes(trimmed.toLowerCase())) {
@@ -150,7 +212,7 @@ function formatKindTitle(rawKind: string, kind: ApprovalKind): string {
   }
   switch (kind) {
     case 'report':
-      return 'Field report';
+      return 'Site report';
     case 'outdoor':
       return 'Outdoor work';
     case 'leave':
@@ -190,7 +252,9 @@ function normalizeInboxItem(entry: unknown, idx: number): InboxItem | null {
   const explicitTitle = String(
     item.title ?? item.subject ?? item.heading ?? item.label ?? ''
   ).trim();
-  const title = explicitTitle || (rawKindOriginal ? formatKindTitle(rawKindOriginal, kind) : who || 'Pending item');
+  const title =
+    explicitTitle ||
+    (rawKindOriginal ? formatKindTitle(rawKindOriginal, kind) : who || 'Pending item');
   const rawSubtitle = String(
     item.subtitle ?? item.desc ?? item.description ?? item.summary ?? ''
   ).trim();
@@ -222,7 +286,9 @@ function normalizeInboxItem(entry: unknown, idx: number): InboxItem | null {
     staffName: who,
     who,
     what: what || rawSubtitle || title,
-    submittedAt: String(item.submittedAt ?? item.when ?? item.date ?? item.createdAt ?? '').trim(),
+    submittedAt: String(
+      item.submittedAt ?? item.when ?? item.date ?? item.createdAt ?? ''
+    ).trim(),
     details: what || rawSubtitle || title,
     location: typeof item.location === 'string' ? item.location : undefined,
   };
@@ -270,7 +336,6 @@ function normalizeTaskItem(entry: unknown, idx: number): WorkTask | null {
 
   const aid = String(t.aid ?? t.assigneeId ?? t.assignedToId ?? t.ownerId ?? '').trim();
   const dept = String(t.dept ?? t.sdept ?? t.department ?? '').trim();
-  const location = String(t.location ?? t.branch ?? t.outlet ?? '').trim();
   const project = String(t.project ?? t.projectName ?? t.estate ?? '').trim();
 
   return {
@@ -281,14 +346,15 @@ function normalizeTaskItem(entry: unknown, idx: number): WorkTask | null {
     assignee: String(t.assignee ?? t.owner ?? t.who ?? t.assignedTo ?? '').trim(),
     aid: aid || undefined,
     dept: dept || undefined,
-    location: location || undefined,
     mine: parseOptionalBoolean(t.mine ?? t.isMine),
     dueLabel: String(t.dueLabel ?? t.due ?? t.dueDate ?? '').trim(),
     isOverdue: Boolean(t.isOverdue ?? t.overdue),
     overdueDays,
     noUpdateDays,
     isMilestone: Boolean(t.isMilestone ?? t.milestone),
-    milestoneName: String(t.milestoneName ?? (typeof t.milestone === 'string' ? t.milestone : '')).trim(),
+    milestoneName: String(
+      t.milestoneName ?? (typeof t.milestone === 'string' ? t.milestone : '')
+    ).trim(),
     project: project || undefined,
     description: String(t.description ?? t.notes ?? t.details ?? '').trim(),
     comments: Array.isArray(t.comments)
@@ -350,7 +416,12 @@ function normalizePolicyItem(entry: unknown, idx: number): PolicyItem | null {
       : typeof p.ackAt === 'string'
         ? p.ackAt.trim()
         : undefined;
-  const url = typeof p.url === 'string' ? p.url.trim() : typeof p.link === 'string' ? p.link.trim() : undefined;
+  const url =
+    typeof p.url === 'string'
+      ? p.url.trim()
+      : typeof p.link === 'string'
+        ? p.link.trim()
+        : undefined;
 
   return {
     id: String(p.id ?? p.policyId ?? p.key ?? `policy-${idx}`),
@@ -409,16 +480,16 @@ function normalizeTeamMember(entry: unknown, idx: number): TeamMember | null {
   if (!name && !id) return null;
   const dept = String(m.dept ?? m.department ?? m.sdept ?? '').trim();
   const role = String(m.role ?? m.title ?? '').trim();
-  const location = String(m.location ?? m.branch ?? m.outlet ?? '').trim();
   const status = normalizeTeamRosterStatus(m.status ?? m.attendanceStatus ?? m.state);
-  const timeLabel = String(m.timeLabel ?? m.signInTime ?? m.signedInAt ?? m.time ?? '').trim();
+  const timeLabel = String(
+    m.timeLabel ?? m.signInTime ?? m.signedInAt ?? m.time ?? ''
+  ).trim();
   const note = String(m.note ?? m.notes ?? m.reason ?? m.details ?? '').trim();
   return {
     id: id || `roster-${idx}`,
     name: name || id,
     dept: dept || undefined,
     role: role || undefined,
-    location: location || undefined,
     status,
     note,
     timeLabel,
@@ -429,14 +500,15 @@ function normalizeMyActivityItem(entry: unknown, idx: number): MyActivityItem | 
   if (typeof entry !== 'object' || entry === null) return null;
   const obj = entry as Record<string, unknown>;
   const type = String(
-    obj.type ?? obj.kind ?? obj.category ?? obj.title ?? obj.label ?? 'Activity'
+    obj.type ?? obj.kind ?? obj.purpose ?? obj.category ?? obj.title ?? obj.label ?? 'Activity'
   ).trim();
   const status = String(obj.status ?? obj.state ?? 'Pending').trim() || 'Pending';
   const date = String(
     obj.date ?? obj.dateLabel ?? obj.startDate ?? obj.visitDate ?? ''
   ).trim();
-  const endDate = String(
-    obj.endDate ?? obj.end_date ?? obj.toDate ?? date
+  const endDate = String(obj.endDate ?? obj.end_date ?? obj.toDate ?? date).trim();
+  const timeWindow = String(
+    obj.timeWindow ?? obj.time_window ?? obj.window ?? obj.time ?? ''
   ).trim();
   const reason = String(
     obj.reason ?? obj.details ?? obj.purpose ?? obj.description ?? ''
@@ -444,7 +516,6 @@ function normalizeMyActivityItem(entry: unknown, idx: number): MyActivityItem | 
   const loc = String(
     obj.loc ?? obj.location ?? obj.destination ?? obj.site ?? ''
   ).trim();
-  const location = String(obj.location ?? obj.branch ?? obj.outlet ?? obj.loc ?? '').trim();
   const title = String(obj.title ?? '').trim();
   const subtitle = String(obj.subtitle ?? '').trim();
   const note = String(obj.note ?? obj.hodNote ?? obj.reviewerNote ?? '').trim();
@@ -452,23 +523,18 @@ function normalizeMyActivityItem(entry: unknown, idx: number): MyActivityItem | 
 
   if (!type && !title && !reason && !loc) return null;
 
-  const normalizedType = normalizeOutdoorActivityTerm(type) || 'Activity';
-  const normalizedReason = normalizeOutdoorActivityTerm(reason);
-  const normalizedTitle = normalizeOutdoorActivityTerm(title);
-  const normalizedSubtitle = normalizeOutdoorActivityTerm(subtitle);
-
   return {
     id: id || `my-item-${idx}`,
-    type: normalizedType,
-    kind: typeof obj.kind === 'string' ? normalizeOutdoorActivityTerm(obj.kind) : undefined,
+    type: type || 'Activity',
+    kind: typeof obj.kind === 'string' ? obj.kind.trim() : undefined,
     status,
     date,
     endDate: endDate || date,
-    reason: normalizedReason || undefined,
+    timeWindow: timeWindow || undefined,
+    reason: reason || undefined,
     loc: loc || undefined,
-    location: location || undefined,
-    title: normalizedTitle || undefined,
-    subtitle: normalizedSubtitle || undefined,
+    title: title || undefined,
+    subtitle: subtitle || undefined,
     note: note || undefined,
     ofd: typeof obj.ofd === 'boolean' ? obj.ofd : undefined,
   };
@@ -491,7 +557,9 @@ function normalizeBoardData(
   const result: Partial<ServerHubData> = {};
 
   // 1. r.me -> id, name, role, dept, sdept
-  const meRaw = (r.me ?? r.user ?? r.staff ?? r.profile) as Record<string, unknown> | undefined;
+  const meRaw = (r.me ?? r.user ?? r.staff ?? r.profile) as
+    | Record<string, unknown>
+    | undefined;
   if (meRaw && typeof meRaw === 'object') {
     const id = String(meRaw.id ?? meRaw.staffId ?? meRaw.empId ?? fallbackMe?.id ?? '').trim();
     const name = String(meRaw.name ?? fallbackMe?.name ?? '').trim();
@@ -503,9 +571,7 @@ function normalizeBoardData(
       meRaw.sdept ?? meRaw.dept ?? meRaw.department ?? fallbackMe?.sdept ?? dept
     ).trim();
     const isHod =
-      typeof meRaw.isHod === 'boolean'
-        ? meRaw.isHod
-        : /\bhod\b|head of/i.test(role);
+      typeof meRaw.isHod === 'boolean' ? meRaw.isHod : /\bhod\b|head of/i.test(role);
     result.me = {
       id,
       name,
@@ -603,11 +669,7 @@ function normalizeBoardData(
 
   const rawOutdoor = r.outdoorVisit ?? r.outdoor ?? r.featuredOutdoor;
   if (rawOutdoor && typeof rawOutdoor === 'object') {
-    const visit = rawOutdoor as OutdoorVisit;
-    result.outdoorVisit = {
-      ...visit,
-      title: visit.title ? normalizeOutdoorActivityTerm(visit.title) : visit.title,
-    };
+    result.outdoorVisit = rawOutdoor as OutdoorVisit;
   }
 
   if (Array.isArray(r.tasks)) {
@@ -680,7 +742,9 @@ function normalizeBusinessInsights(raw: unknown): BusinessInsights {
   const src =
     typeof outer.data === 'object' && outer.data !== null && !Array.isArray(outer.data)
       ? (outer.data as Record<string, unknown>)
-      : typeof outer.insights === 'object' && outer.insights !== null && !Array.isArray(outer.insights)
+      : typeof outer.insights === 'object' &&
+          outer.insights !== null &&
+          !Array.isArray(outer.insights)
         ? (outer.insights as Record<string, unknown>)
         : typeof outer.businessInsights === 'object' &&
             outer.businessInsights !== null &&
@@ -816,7 +880,6 @@ function normalizeRequisitionList(raw: unknown): RequisitionItem[] {
         r.requestedBy ?? r.staffName ?? r.requester ?? r.name ?? r.who ?? r.createdBy ?? ''
       ).trim();
       const dept = String(r.dept ?? r.sdept ?? r.department ?? '').trim();
-      const location = String(r.location ?? r.branch ?? r.outlet ?? '').trim();
       const createdAt = String(
         r.createdAt ?? r.date ?? r.submittedAt ?? r.timestamp ?? ''
       ).trim();
@@ -832,7 +895,6 @@ function normalizeRequisitionList(raw: unknown): RequisitionItem[] {
         status,
         requestedBy: requestedBy || undefined,
         dept: dept || undefined,
-        location: location || undefined,
         createdAt: createdAt || undefined,
       };
     })
@@ -877,23 +939,9 @@ function looksLikeHeaderArray(row: unknown[]): boolean {
     'phone',
     'email',
     'status',
+    'property',
     'amount',
-    'location',
-    'branch',
-    'outlet',
-    'pharmacyname',
-    'pharmacy',
-    'contactperson',
-    'state',
-    'creditterms',
-    'salesrep',
-    'age',
-    'condition',
-    'nextappointment',
-    'sku',
-    'productname',
-    'quantity',
-    'reorderlevel',
+    'paymenttype',
   ]);
   let matches = 0;
   for (const cell of row) {
@@ -1172,8 +1220,7 @@ function normalizeCrmData(raw: unknown): {
   const rawClientArr = Array.isArray(parsedRaw)
     ? parsedRaw
     : sourceObj
-      ? (sourceObj.pharmacies ??
-          sourceObj.clients ??
+      ? (sourceObj.clients ??
           sourceObj.crmData ??
           sourceObj.crm ??
           sourceObj.crmClients ??
@@ -1205,33 +1252,26 @@ function normalizeCrmData(raw: unknown): {
     .map((entry, idx): CrmClient | null => {
       if (typeof entry !== 'object' || entry === null) return null;
       const c = entry as Record<string, unknown>;
-      const pharmacyName = getRecordString(
+      const name = getRecordString(
         c,
         [
-          'Pharmacy Name',
-          'pharmacyName',
-          'pharmacy_name',
-          'Pharmacy',
-          'pharmacy',
           'Client Name',
           'clientName',
+          'client_name',
+          'Name',
           'name',
           'fullName',
-          'Name',
+          'Full Name',
+          'contactPerson',
+          'Contact Person',
         ],
-        ['pharmacyname', 'pharmacy', 'clientname', 'name', 'fullname', 'companyname']
+        ['clientname', 'name', 'fullname', 'contactperson']
       );
-      const contactPerson = getRecordString(
-        c,
-        ['Contact Person', 'contactPerson', 'contact_person', 'Contact Name', 'contactName', 'contact'],
-        ['contactperson', 'contactname', 'contact']
-      );
-      const name = pharmacyName || contactPerson;
       const id =
         getRecordString(
           c,
-          ['id', 'ID', 'Pharmacy ID', 'pharmacyId', 'Client ID', 'clientId', 'cid', 'leadId'],
-          ['id', 'pharmacyid', 'clientid', 'cid', 'leadid', 'recordid']
+          ['id', 'ID', 'Client ID', 'clientId', 'cid', 'leadId'],
+          ['id', 'clientid', 'cid', 'leadid', 'recordid']
         ) || `crm-${idx + 1}`;
       const phone = getRecordString(
         c,
@@ -1243,39 +1283,23 @@ function normalizeCrmData(raw: unknown): {
         ['Email', 'Email Address', 'email', 'emailAddress'],
         ['email', 'emailaddress']
       );
-      const state = getRecordString(
+      const property = getRecordString(
         c,
-        ['State', 'state', 'Location State'],
-        ['state', 'locationstate']
+        ['Property', 'property', 'Estate', 'estate', 'Plot', 'plot', 'Project', 'project', 'propertyName'],
+        ['property', 'estate', 'plot', 'project', 'propertyname']
       );
-      const creditTerms = getRecordString(
+      const paymentType = getRecordString(
         c,
-        [
-          'Credit Terms',
-          'creditTerms',
-          'credit_terms',
-          'Terms',
-          'terms',
-          'Payment Terms',
-          'paymentTerms',
-          'Payment Type',
-          'paymentType',
-        ],
-        ['creditterms', 'terms', 'paymentterms', 'paymenttype']
+        ['Payment Type', 'paymentType', 'payment_type', 'Terms', 'terms', 'plan'],
+        ['paymenttype', 'terms', 'plan']
       );
-      const rawLocation = getRecordString(
-        c,
-        ['Location', 'Branch', 'Outlet', 'location', 'branch', 'outlet'],
-        ['location', 'branch', 'outlet']
-      );
-      const combinedProperty = [rawLocation, state, creditTerms].filter(Boolean).join(' · ');
 
       const totalAmount = parseCrmNumber(
         getRecordValue(
           c,
           [
-            'Amount',
             'Total Amount',
+            'Amount',
             'amount',
             'totalAmount',
             'total',
@@ -1283,11 +1307,11 @@ function normalizeCrmData(raw: unknown): {
             'contractAmount',
             'dealValue',
           ],
-          ['amount', 'totalamount', 'total', 'price', 'contractamount', 'dealvalue']
+          ['totalamount', 'amount', 'total', 'price', 'contractamount', 'dealvalue']
         ) ?? 0
       );
 
-      if (!name && !combinedProperty && !phone && !email && totalAmount === 0) return null;
+      if (!name && !property && !phone && !email && totalAmount === 0) return null;
 
       const amountPaid = parseCrmNumber(
         getRecordValue(
@@ -1397,11 +1421,6 @@ function normalizeCrmData(raw: unknown): {
           ['lastactivity', 'lastactivityat', 'lastcontactat', 'lastactivitydate']
         ) || (combinedActivities[0]?.createdAt ?? '');
 
-      const address = getRecordString(
-        c,
-        ['Address', 'Pharmacy Address', 'Client Address', 'address', 'clientAddress'],
-        ['address', 'pharmacyaddress', 'clientaddress']
-      );
       const nextDueDate = getRecordString(
         c,
         ['Next Due Date', 'nextDueDate', 'dueDate', 'paymentDueDate'],
@@ -1419,40 +1438,27 @@ function normalizeCrmData(raw: unknown): {
         ['Notes', 'notes', 'note', 'remarks'],
         ['notes', 'note', 'remarks']
       );
-      const salesRepId = getRecordString(
+      const agentId = getRecordString(
         c,
-        ['Sales Rep ID', 'salesRepId', 'Rep ID', 'repId', 'Agent ID', 'agentId', 'Staff ID', 'staffId'],
-        ['salesrepid', 'repid', 'agentid', 'staffid']
+        ['Agent ID', 'agentId', 'Staff ID', 'staffId', 'Rep ID', 'repId'],
+        ['agentid', 'staffid', 'repid']
       );
-      const salesRepName = getRecordString(
+      const agentName = getRecordString(
         c,
         [
-          'Sales Rep',
-          'salesRep',
-          'salesRepName',
-          'Sales Rep Name',
-          'Rep',
-          'rep',
           'Agent Name',
           'agentName',
           'agent_name',
           'Agent',
           'agent',
+          'Sales Agent',
+          'salesAgent',
           'Staff Name',
           'staffName',
           'Created By',
           'createdBy',
         ],
-        [
-          'salesrep',
-          'salesrepname',
-          'rep',
-          'agentname',
-          'agent',
-          'salesagent',
-          'staffname',
-          'createdby',
-        ]
+        ['agentname', 'agent', 'salesagent', 'staffname', 'createdby']
       );
       const createdAt = getRecordString(
         c,
@@ -1463,28 +1469,20 @@ function normalizeCrmData(raw: unknown): {
       return {
         id,
         name: name || id,
-        pharmacyName: pharmacyName || name || id,
-        contactPerson,
         phone,
         email,
-        state,
-        creditTerms,
-        address: address || undefined,
-        location: rawLocation || undefined,
-        property: combinedProperty || undefined,
+        property,
         totalAmount,
         amountPaid,
         balance,
         status,
-        paymentType: creditTerms || undefined,
+        paymentType: paymentType || undefined,
         paymentStatus: paymentStatus || undefined,
         nextDueDate,
         nextDueAmount,
         notes,
-        salesRepId: salesRepId || undefined,
-        salesRepName: salesRepName || undefined,
-        agentId: salesRepId || undefined,
-        agentName: salesRepName || undefined,
+        agentId: agentId || undefined,
+        agentName: agentName || undefined,
         lastActivityAt: lastActivityAt || undefined,
         createdAt: createdAt || undefined,
         activities: combinedActivities,
@@ -1578,193 +1576,6 @@ function normalizePropertiesList(raw: unknown): PropertyItem[] {
     .filter((item): item is PropertyItem => item !== null);
 }
 
-function normalizeSkincareRecords(raw: unknown): SkincareRecord[] {
-  const parsedRaw = parseMaybeJson(raw);
-  const obj =
-    typeof parsedRaw === 'object' && parsedRaw !== null && !Array.isArray(parsedRaw)
-      ? (parsedRaw as Record<string, unknown>)
-      : null;
-  const nestedData =
-    obj && typeof obj.data === 'object' && obj.data !== null && !Array.isArray(obj.data)
-      ? (obj.data as Record<string, unknown>)
-      : null;
-  const src = nestedData ?? obj;
-  const rawArr = Array.isArray(parsedRaw)
-    ? parsedRaw
-    : src
-      ? (src.records ??
-          src.clients ??
-          src.skincare ??
-          src.skincareData ??
-          src.data ??
-          src.items ??
-          src.rows ??
-          src.list ??
-          [])
-      : [];
-
-  if (!Array.isArray(rawArr)) return [];
-  const rows = rowsToObjectsIf2D(rawArr);
-
-  return rows
-    .map((entry, idx): SkincareRecord | null => {
-      if (typeof entry !== 'object' || entry === null) return null;
-      const s = entry as Record<string, unknown>;
-      const clientName = getRecordString(
-        s,
-        ['Client Name', 'clientName', 'client_name', 'name', 'Name', 'patientName'],
-        ['clientname', 'name', 'patientname']
-      );
-      const condition = getRecordString(
-        s,
-        ['Condition', 'condition', 'Skin Condition', 'skinCondition', 'diagnosis', 'issue'],
-        ['condition', 'skincondition', 'diagnosis', 'issue']
-      );
-      const nextAppointment = getRecordString(
-        s,
-        [
-          'Next Appointment',
-          'nextAppointment',
-          'next_appointment',
-          'appointmentDate',
-          'Appointment Date',
-          'appointment',
-          'nextVisit',
-        ],
-        ['nextappointment', 'appointmentdate', 'appointment', 'nextvisit']
-      );
-      const rawAge = getRecordValue(s, ['Age', 'age'], ['age']);
-      const age =
-        rawAge !== undefined && rawAge !== null && String(rawAge).trim() !== ''
-          ? String(rawAge).trim()
-          : '';
-      const location = getRecordString(
-        s,
-        ['Location', 'Branch', 'Outlet', 'location', 'branch', 'outlet'],
-        ['location', 'branch', 'outlet']
-      );
-      const phone = getRecordString(
-        s,
-        ['Phone', 'Phone No', 'phone', 'phoneNo', 'tel'],
-        ['phone', 'phoneno', 'tel']
-      );
-      const notes = getRecordString(s, ['Notes', 'notes', 'note', 'remarks'], ['notes', 'note', 'remarks']);
-      const createdAt = getRecordString(
-        s,
-        ['Created At', 'createdAt', 'dateCreated'],
-        ['createdat', 'datecreated']
-      );
-      if (!clientName && !condition && !nextAppointment) return null;
-      return {
-        id:
-          getRecordString(s, ['id', 'ID', 'recordId', 'clientId'], ['id', 'recordid', 'clientid']) ||
-          `skin-${idx + 1}`,
-        clientName: clientName || `Client ${idx + 1}`,
-        age: age || '--',
-        condition: condition || 'General consultation',
-        nextAppointment: nextAppointment || 'Unscheduled',
-        location: location || undefined,
-        phone: phone || undefined,
-        notes: notes || undefined,
-        createdAt: createdAt || undefined,
-      };
-    })
-    .filter((item): item is SkincareRecord => item !== null);
-}
-
-function normalizeInventoryList(raw: unknown): InventoryItem[] {
-  const parsedRaw = parseMaybeJson(raw);
-  const obj =
-    typeof parsedRaw === 'object' && parsedRaw !== null && !Array.isArray(parsedRaw)
-      ? (parsedRaw as Record<string, unknown>)
-      : null;
-  const nestedData =
-    obj && typeof obj.data === 'object' && obj.data !== null && !Array.isArray(obj.data)
-      ? (obj.data as Record<string, unknown>)
-      : null;
-  const src = nestedData ?? obj;
-  const rawArr = Array.isArray(parsedRaw)
-    ? parsedRaw
-    : src
-      ? (src.inventory ??
-          src.items ??
-          src.products ??
-          src.stock ??
-          src.records ??
-          src.data ??
-          src.rows ??
-          src.list ??
-          [])
-      : [];
-
-  if (!Array.isArray(rawArr)) return [];
-  const rows = rowsToObjectsIf2D(rawArr);
-
-  return rows
-    .map((entry, idx): InventoryItem | null => {
-      if (typeof entry !== 'object' || entry === null) return null;
-      const item = entry as Record<string, unknown>;
-      const sku = getRecordString(
-        item,
-        ['SKU', 'sku', 'Item Code', 'itemCode', 'code', 'productCode'],
-        ['sku', 'itemcode', 'code', 'productcode']
-      );
-      const productName = getRecordString(
-        item,
-        ['Product Name', 'productName', 'product_name', 'Product', 'product', 'name', 'Name', 'itemName'],
-        ['productname', 'product', 'name', 'itemname']
-      );
-      if (!sku && !productName) return null;
-
-      const rawQty = getRecordValue(
-        item,
-        ['Quantity', 'quantity', 'Qty', 'qty', 'Stock', 'stock', 'inStock', 'onHand'],
-        ['quantity', 'qty', 'stock', 'instock', 'onhand']
-      );
-      const quantity = parseCrmNumber(rawQty ?? 0);
-
-      const rawReorder = getRecordValue(
-        item,
-        ['Reorder Level', 'reorderLevel', 'reorder_level', 'reorder', 'minStock', 'minLevel'],
-        ['reorderlevel', 'reorder', 'minstock', 'minlevel']
-      );
-      const reorderLevel = rawReorder !== undefined ? parseCrmNumber(rawReorder) : 0;
-
-      const location = getRecordString(
-        item,
-        ['Location', 'Branch', 'Outlet', 'location', 'branch', 'outlet', 'warehouse'],
-        ['location', 'branch', 'outlet', 'warehouse']
-      );
-      const category = getRecordString(
-        item,
-        ['Category', 'category', 'type'],
-        ['category', 'type']
-      );
-      const unit = getRecordString(item, ['Unit', 'unit', 'uom'], ['unit', 'uom']);
-      const updatedAt = getRecordString(
-        item,
-        ['Updated At', 'updatedAt', 'lastUpdated'],
-        ['updatedat', 'lastupdated']
-      );
-
-      return {
-        id:
-          getRecordString(item, ['id', 'ID', 'itemId'], ['id', 'itemid']) ||
-          sku ||
-          `inv-${idx + 1}`,
-        sku: sku || `SKU-${idx + 1}`,
-        productName: productName || sku || `Product ${idx + 1}`,
-        quantity,
-        reorderLevel,
-        location: location || 'Jabi HQ',
-        category: category || undefined,
-        unit: unit || undefined,
-        updatedAt: updatedAt || undefined,
-      };
-    })
-    .filter((item): item is InventoryItem => item !== null);
-}
-
 function readDeskKeyFromSearch(): string {
   try {
     const params = new URLSearchParams(window.location.search);
@@ -1825,7 +1636,9 @@ function normalizePollAlertsResponse(raw: unknown): {
       : [];
 
   const alertsArr = Array.isArray(rawList) ? rawList : [];
-  const rawCount = src ? (src.n ?? src.count ?? src.unread ?? src.total ?? alertsArr.length) : alertsArr.length;
+  const rawCount = src
+    ? (src.n ?? src.count ?? src.unread ?? src.total ?? alertsArr.length)
+    : alertsArr.length;
   const parsedCount =
     typeof rawCount === 'number'
       ? Number.isFinite(rawCount)
@@ -1908,6 +1721,8 @@ interface HubContextValue {
   staffList: StaffOption[];
   isLoadingStaff: boolean;
   staffError: string | null;
+  locations: string[];
+  isLoadingLocations: boolean;
   session: UserSession | null;
   isUnlocking: boolean;
   authError: string | null;
@@ -1941,17 +1756,9 @@ interface HubContextValue {
   properties: PropertyItem[];
   isLoadingProperties: boolean;
   propertiesError: string | null;
-  skincareRecords: SkincareRecord[];
-  isLoadingSkincare: boolean;
-  skincareError: string | null;
-  isSavingSkincare: boolean;
-  inventoryItems: InventoryItem[];
-  isLoadingInventory: boolean;
-  inventoryError: string | null;
-  selectedLocation: BranchLocationFilter;
-  setSelectedLocation: (loc: BranchLocationFilter) => void;
   uploadedTaskDocs: UploadedDocument[];
   loadStaff: () => Promise<void>;
+  loadLocations: (force?: boolean) => Promise<void>;
   pollAlertsNow: () => Promise<void>;
   markAlertsSeen: () => Promise<void>;
   dismissAlertToast: () => void;
@@ -1977,9 +1784,6 @@ interface HubContextValue {
   logCrmPayment: (payload: CrmPaymentPayload) => Promise<boolean>;
   logCrmActivity: (payload: CrmActivityPayload) => Promise<boolean>;
   loadProperties: (force?: boolean) => Promise<void>;
-  loadSkincareData: (force?: boolean) => Promise<void>;
-  createSkincareRecord: (payload: CreateSkincarePayload) => Promise<boolean>;
-  loadInventory: (force?: boolean) => Promise<void>;
   uploadDocument: (file: File, target?: 'requisition' | 'task') => Promise<UploadedDocument>;
   login: (staffId: string, pin: string) => Promise<void>;
   logout: () => void;
@@ -1996,7 +1800,11 @@ interface HubContextValue {
   departForOutdoorVisit: () => Promise<void>;
   returnFromOutdoorVisit: () => Promise<void>;
   acknowledgeHandbook: (policyId?: string) => Promise<void>;
-  submitOutdoorReport: (payload: { location: string; summary: string; outcome: string }) => Promise<void>;
+  submitOutdoorReport: (payload: {
+    location: string;
+    summary: string;
+    outcome: string;
+  }) => Promise<void>;
   submitApprovalRequest: (payload: {
     kind: 'late' | 'leave';
     dateLabel: string;
@@ -2007,6 +1815,7 @@ interface HubContextValue {
     destination: string;
     purpose: string;
     date: string;
+    timeWindow: string;
     ofd: boolean;
   }) => Promise<boolean>;
   addLead: (payload: {
@@ -2045,6 +1854,9 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isLoadingStaff, setIsLoadingStaff] = useState<boolean>(true);
   const [staffError, setStaffError] = useState<string | null>(null);
 
+  const [locations, setLocations] = useState<string[]>([]);
+  const [isLoadingLocations, setIsLoadingLocations] = useState<boolean>(false);
+
   const [session, setSession] = useState<UserSession | null>(null);
   const [isUnlocking, setIsUnlocking] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -2061,13 +1873,11 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeAlertToast, setActiveAlertToast] = useState<HubNotification | null>(null);
   const seenAlertKeysRef = useRef<Set<string>>(new Set());
   const markingAlertsSeenRef = useRef<boolean>(false);
+  const hasLoadedLocationsRef = useRef<boolean>(false);
   const hasLoadedCrmRef = useRef<boolean>(false);
   const hasLoadedBusinessInsightsRef = useRef<boolean>(false);
   const hasLoadedRequisitionsRef = useRef<boolean>(false);
   const hasLoadedPropertiesRef = useRef<boolean>(false);
-  const hasLoadedSkincareRef = useRef<boolean>(false);
-  const hasLoadedInventoryRef = useRef<boolean>(false);
-  const [selectedLocation, setSelectedLocation] = useState<BranchLocationFilter>('All Branches');
   const [kioskSuccess, setKioskSuccess] = useState<string | null>(null);
   const [businessInsights, setBusinessInsights] = useState<BusinessInsights | null>(null);
   const [isLoadingBusinessInsights, setIsLoadingBusinessInsights] = useState<boolean>(false);
@@ -2090,13 +1900,6 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [properties, setProperties] = useState<PropertyItem[]>([]);
   const [isLoadingProperties, setIsLoadingProperties] = useState<boolean>(false);
   const [propertiesError, setPropertiesError] = useState<string | null>(null);
-  const [skincareRecords, setSkincareRecords] = useState<SkincareRecord[]>([]);
-  const [isLoadingSkincare, setIsLoadingSkincare] = useState<boolean>(false);
-  const [skincareError, setSkincareError] = useState<string | null>(null);
-  const [isSavingSkincare, setIsSavingSkincare] = useState<boolean>(false);
-  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
-  const [isLoadingInventory, setIsLoadingInventory] = useState<boolean>(false);
-  const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [uploadedTaskDocs, setUploadedTaskDocs] = useState<UploadedDocument[]>([]);
 
   const showToast = useCallback((message: string, tone: 'default' | 'success' = 'default') => {
@@ -2123,12 +1926,27 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [kioskSuccess]);
 
   useEffect(() => {
+    const getLoc = window.google?.script?.url?.getLocation;
+    if (!getLoc) return;
+    try {
+      getLoc((loc) => {
+        const paramKey = String(loc?.parameter?.k ?? '').trim();
+        if (paramKey) {
+          setDeskKey(paramKey);
+        }
+      });
+    } catch {
+      // Ignore if url.getLocation is unavailable
+    }
+  }, []);
+
+  useEffect(() => {
     if (!deskKey) {
       setIsKioskMode(false);
       return;
     }
     let cancelled = false;
-    callGasApi<unknown>('deskInfo', { deskKey, key: deskKey })
+    runGas<unknown>('deskInfo', deskKey)
       .then((res) => {
         if (cancelled) return;
         const ok =
@@ -2151,20 +1969,36 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsLoadingStaff(true);
     setStaffError(null);
     try {
-      const rawStaff = await callGasApi<unknown>('getStaff');
+      const rawStaff = await runGas<unknown>('getStaff');
       setStaffList(normalizeStaffList(rawStaff));
     } catch (err) {
       setStaffError(
-        err instanceof Error ? err.message : 'Unable to load staff list from backend.'
+        err instanceof Error ? err.message : 'Unable to load staff list from Apps Script.'
       );
     } finally {
       setIsLoadingStaff(false);
     }
   }, []);
 
+  const loadLocations = useCallback(async (force = false) => {
+    if (!force && hasLoadedLocationsRef.current) return;
+    setIsLoadingLocations(true);
+    try {
+      const rawLocations = await runGas<unknown>('getLocations');
+      const normalized = normalizeLocationsList(rawLocations);
+      hasLoadedLocationsRef.current = true;
+      setLocations(normalized);
+    } catch {
+      // Allow manual destination entry fallback if getLocations fails or is unavailable
+    } finally {
+      setIsLoadingLocations(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadStaff();
-  }, [loadStaff]);
+    void loadLocations(false);
+  }, [loadStaff, loadLocations]);
 
   const mergeServerData = useCallback((raw: unknown, applyDefaultTab = false) => {
     setState((prev) => {
@@ -2173,7 +2007,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const roleTier = getUserRoleTier(nextMe);
       const isNonStaffRole = nextMe.role.trim().toLowerCase() !== 'staff';
       const canViewApprovals =
-        roleTier !== 'staff' && isSupervisorOrManagement(nextMe);
+        isNonStaffRole && roleTier !== 'staff' && isSupervisorOrManagement(nextMe);
       const nextTab = applyDefaultTab
         ? 'home'
         : !canViewApprovals && prev.activeTab === 'approvals'
@@ -2220,7 +2054,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setErrorMessage(null);
       }
       try {
-        const rawRes = await callGasApi<unknown>('boardOpen', { id, pin });
+        const rawRes = await runGas<unknown>('boardOpen', id, pin);
         const boardRaw = parseMaybeJson(rawRes);
         if (
           typeof boardRaw === 'object' &&
@@ -2275,7 +2109,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsLoadingBusinessInsights(true);
     setBusinessInsightsError(null);
     try {
-      const res = await callGasApi<unknown>('getBusinessInsights', { id, pin });
+      const res = await runGas<unknown>('getBusinessInsights', id, pin);
       const parsedRes = parseMaybeJson(res);
       if (
         typeof parsedRes === 'object' &&
@@ -2303,7 +2137,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsLoadingCrm(true);
     setCrmError(null);
     try {
-      const res = await callGasApi<unknown>('getCrmData', { id, pin });
+      const res = await runGas<unknown>('getCrmData', id, pin);
       const parsedRes = parseMaybeJson(res);
       if (
         typeof parsedRes === 'object' &&
@@ -2331,7 +2165,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsUnlocking(true);
       setAuthError(null);
       try {
-        const unlockRes = await callGasApi<unknown>('unlock', { id: staffId, pin });
+        const unlockRes = await runGas<unknown>('unlock', staffId, pin);
         if (unlockRes === false || unlockRes === null) {
           throw new Error('Invalid PIN. Please try again.');
         }
@@ -2393,13 +2227,14 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await fetchBoard(staffId, pin, true);
         void fetchCrmData(staffId, pin);
         void fetchBusinessInsights(staffId, pin);
+        void loadLocations(false);
       } catch (err) {
         setAuthError(err instanceof Error ? err.message : 'Unable to unlock account.');
       } finally {
         setIsUnlocking(false);
       }
     },
-    [staffList, fetchBoard, fetchCrmData, fetchBusinessInsights]
+    [staffList, fetchBoard, fetchCrmData, fetchBusinessInsights, loadLocations]
   );
 
   const logout = useCallback(() => {
@@ -2416,9 +2251,6 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     hasLoadedBusinessInsightsRef.current = false;
     hasLoadedRequisitionsRef.current = false;
     hasLoadedPropertiesRef.current = false;
-    hasLoadedSkincareRef.current = false;
-    hasLoadedInventoryRef.current = false;
-    setSelectedLocation('All Branches');
     setBusinessInsights(null);
     setIsLoadingBusinessInsights(false);
     setBusinessInsightsError(null);
@@ -2438,13 +2270,6 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setProperties([]);
     setIsLoadingProperties(false);
     setPropertiesError(null);
-    setSkincareRecords([]);
-    setIsLoadingSkincare(false);
-    setSkincareError(null);
-    setIsSavingSkincare(false);
-    setInventoryItems([]);
-    setIsLoadingInventory(false);
-    setInventoryError(null);
     setUploadedTaskDocs([]);
     setActiveSheet({ type: 'none' });
   }, []);
@@ -2453,7 +2278,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!session || markingAlertsSeenRef.current) return;
     markingAlertsSeenRef.current = true;
     try {
-      await callGasApi<unknown>('alertsSeen', { id: session.id, pin: session.pin });
+      await runGas<unknown>('alertsSeen', session.id, session.pin);
     } catch {
       // Ignore transient poll ack failure; next interaction or poll can retry
     } finally {
@@ -2473,7 +2298,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const pollAlertsNow = useCallback(async () => {
     if (!session) return;
     try {
-      const res = await callGasApi<unknown>('pollAlerts', { id: session.id, pin: session.pin });
+      const res = await runGas<unknown>('pollAlerts', session.id, session.pin);
       const { n, alerts } = normalizePollAlertsResponse(res);
       if (n > 0) {
         const freshAlerts: HubNotification[] = [];
@@ -2498,7 +2323,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await markAlertsSeen();
       }
     } catch {
-      // Keep polling silently on transient network/GAS hiccups
+      // Keep polling silently on transient GAS hiccups
     }
   }, [session, markAlertsSeen]);
 
@@ -2523,40 +2348,29 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await fetchBusinessInsights(session.id, session.pin);
   }, [session, fetchBusinessInsights]);
 
-  const loadRequisitions = useCallback(
-    async (force = true) => {
-      if (!force && hasLoadedRequisitionsRef.current) return;
-      setIsLoadingRequisitions(true);
-      setRequisitionsError(null);
-      try {
-        const res = await callGasApi<unknown>(
-          'reqList',
-          session ? { id: session.id, pin: session.pin } : {}
-        );
-        if (
-          typeof res === 'object' &&
-          res !== null &&
-          !Array.isArray(res) &&
-          ((res as Record<string, unknown>).ok === false ||
-            (res as Record<string, unknown>).error)
-        ) {
-          const errObj = res as Record<string, unknown>;
-          throw new Error(
-            String(errObj.error ?? errObj.message ?? 'Unable to load requisitions.')
-          );
-        }
-        hasLoadedRequisitionsRef.current = true;
-        setRequisitions(normalizeRequisitionList(res));
-      } catch (err) {
-        setRequisitionsError(
-          err instanceof Error ? err.message : 'Unable to load requisitions.'
-        );
-      } finally {
-        setIsLoadingRequisitions(false);
+  const loadRequisitions = useCallback(async (force = true) => {
+    if (!force && hasLoadedRequisitionsRef.current) return;
+    setIsLoadingRequisitions(true);
+    setRequisitionsError(null);
+    try {
+      const res = await runGas<unknown>('reqList');
+      if (
+        typeof res === 'object' &&
+        res !== null &&
+        !Array.isArray(res) &&
+        ((res as Record<string, unknown>).ok === false || (res as Record<string, unknown>).error)
+      ) {
+        const errObj = res as Record<string, unknown>;
+        throw new Error(String(errObj.error ?? errObj.message ?? 'Unable to load requisitions.'));
       }
-    },
-    [session]
-  );
+      hasLoadedRequisitionsRef.current = true;
+      setRequisitions(normalizeRequisitionList(res));
+    } catch (err) {
+      setRequisitionsError(err instanceof Error ? err.message : 'Unable to load requisitions.');
+    } finally {
+      setIsLoadingRequisitions(false);
+    }
+  }, []);
 
   const createRequisition = useCallback(
     async (
@@ -2572,23 +2386,39 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const trimmedNotes = (notes ?? '').trim();
         const trimmedDate = (reqDate ?? '').trim();
-        const reqPayload: Record<string, unknown> = {
-          type,
-          category,
-          amount,
-          purpose,
-        };
-        if (trimmedNotes) reqPayload.notes = trimmedNotes;
-        if (trimmedDate) {
-          reqPayload.date = trimmedDate;
-          reqPayload.reqDate = trimmedDate;
-        }
-        const res = await callGasApi<unknown>('reqCreate', {
-          id: session.id,
-          pin: session.pin,
-          ...reqPayload,
-          payload: reqPayload,
-        });
+        const res = trimmedDate
+          ? await runGas<unknown>(
+              'reqCreate',
+              session.id,
+              session.pin,
+              type,
+              category,
+              amount,
+              purpose,
+              trimmedNotes,
+              trimmedDate
+            )
+          : trimmedNotes
+            ? await runGas<unknown>(
+                'reqCreate',
+                session.id,
+                session.pin,
+                type,
+                category,
+                amount,
+                purpose,
+                trimmedNotes
+              )
+            : await runGas<unknown>(
+                'reqCreate',
+                session.id,
+                session.pin,
+                type,
+                category,
+                amount,
+                purpose
+              );
+
         if (
           typeof res === 'object' &&
           res !== null &&
@@ -2625,14 +2455,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!session) return;
       setDecidingReqId(reqId);
       try {
-        const res = await callGasApi<unknown>('reqDecide', {
-          id: session.id,
-          pin: session.pin,
-          reqId,
-          decision,
-          note,
-          payload: { reqId, decision, note },
-        });
+        const res = await runGas<unknown>('reqDecide', session.id, session.pin, reqId, decision, note);
         if (
           typeof res === 'object' &&
           res !== null &&
@@ -2653,8 +2476,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : '';
         await loadRequisitions();
         showToast(
-          serverMsg ||
-            (decision === 'approve' ? 'Requisition approved.' : 'Requisition rejected.'),
+          serverMsg || (decision === 'approve' ? 'Requisition approved.' : 'Requisition rejected.'),
           'success'
         );
       } catch (err) {
@@ -2700,29 +2522,20 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsSavingCrm(true);
       try {
         const crmPayload = {
-          pharmacyName: payload.pharmacyName,
-          name: payload.pharmacyName,
-          contactPerson: payload.contactPerson,
+          name: payload.name,
           phone: payload.phone,
           email: payload.email,
-          state: payload.state,
-          creditTerms: payload.creditTerms,
-          salesRep: payload.salesRepName || state.me.name || '',
-          salesRepName: payload.salesRepName || state.me.name || '',
-          location: payload.location,
-          address: payload.address || '',
+          property: payload.property,
           totalAmount: payload.totalAmount,
           status: payload.status,
+          paymentType: payload.paymentType,
           nextDueDate: payload.nextDueDate,
           nextDueAmount: payload.nextDueAmount,
+          agentName: payload.agentName || state.me.name || '',
+          agent: payload.agentName || state.me.name || '',
           notes: payload.notes || '',
         };
-        const res = await callGasApi<unknown>('crmCreate', {
-          id: session.id,
-          pin: session.pin,
-          ...crmPayload,
-          payload: crmPayload,
-        });
+        const res = await runGas<unknown>('crmCreate', session.id, session.pin, crmPayload);
         if (
           typeof res === 'object' &&
           res !== null &&
@@ -2731,7 +2544,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             (res as Record<string, unknown>).error)
         ) {
           const errObj = res as Record<string, unknown>;
-          throw new Error(String(errObj.error ?? errObj.message ?? 'Unable to create pharmacy record.'));
+          throw new Error(String(errObj.error ?? errObj.message ?? 'Unable to create client.'));
         }
         const serverMsg =
           typeof res === 'object' &&
@@ -2742,10 +2555,10 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!applyCrmResponseIfPresent(res)) {
           await loadCrmClients();
         }
-        showToast(serverMsg || `Pharmacy added: ${payload.pharmacyName}.`, 'success');
+        showToast(serverMsg || `Client added: ${payload.name}.`, 'success');
         return true;
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Unable to create pharmacy record.');
+        showToast(err instanceof Error ? err.message : 'Unable to create client.');
         return false;
       } finally {
         setIsSavingCrm(false);
@@ -2759,12 +2572,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!session) return false;
       setIsSavingCrm(true);
       try {
-        const res = await callGasApi<unknown>('crmLogPayment', {
-          id: session.id,
-          pin: session.pin,
-          ...payload,
-          payload,
-        });
+        const res = await runGas<unknown>('crmLogPayment', session.id, session.pin, payload);
         if (
           typeof res === 'object' &&
           res !== null &&
@@ -2802,12 +2610,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsLoadingClientActivities(true);
       setClientActivitiesError(null);
       try {
-        const res = await callGasApi<unknown>('getActivities', {
-          id: session.id,
-          pin: session.pin,
-          clientId,
-          payload: { clientId },
-        });
+        const res = await runGas<unknown>('getActivities', session.id, session.pin, clientId);
         const parsedRes = parseMaybeJson(res);
         if (
           typeof parsedRes === 'object' &&
@@ -2935,12 +2738,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!session) return false;
       setIsSavingCrm(true);
       try {
-        const res = await callGasApi<unknown>('logActivity', {
-          id: session.id,
-          pin: session.pin,
-          ...payload,
-          payload,
-        });
+        const res = await runGas<unknown>('logActivity', session.id, session.pin, payload);
         const parsedRes = parseMaybeJson(res);
         if (
           typeof parsedRes === 'object' &&
@@ -2997,15 +2795,14 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
 
       const mimeType = file.type || 'application/octet-stream';
-      const res = await callGasApi<unknown>('uploadFile', {
-        id: session.id,
-        pin: session.pin,
-        fileName: file.name,
-        name: file.name,
+      const res = await runGas<unknown>(
+        'uploadFile',
+        session.id,
+        session.pin,
+        file.name,
         base64Data,
-        data: base64Data,
-        mimeType,
-      });
+        mimeType
+      );
       const parsedRes = parseMaybeJson(res);
 
       if (
@@ -3073,21 +2870,15 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsLoadingProperties(true);
       setPropertiesError(null);
       try {
-        const res = await callGasApi<unknown>('getProperties', {
-          id: session.id,
-          pin: session.pin,
-        });
+        const res = await runGas<unknown>('getProperties', session.id, session.pin);
         if (
           typeof res === 'object' &&
           res !== null &&
           !Array.isArray(res) &&
-          ((res as Record<string, unknown>).ok === false ||
-            (res as Record<string, unknown>).error)
+          ((res as Record<string, unknown>).ok === false || (res as Record<string, unknown>).error)
         ) {
           const errObj = res as Record<string, unknown>;
-          throw new Error(
-            String(errObj.error ?? errObj.message ?? 'Unable to load properties.')
-          );
+          throw new Error(String(errObj.error ?? errObj.message ?? 'Unable to load properties.'));
         }
         hasLoadedPropertiesRef.current = true;
         setProperties(normalizePropertiesList(res));
@@ -3097,139 +2888,6 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       } finally {
         setIsLoadingProperties(false);
-      }
-    },
-    [session]
-  );
-
-  const loadSkincareData = useCallback(
-    async (force = true) => {
-      if (!session) return;
-      if (!force && hasLoadedSkincareRef.current) return;
-      setIsLoadingSkincare(true);
-      setSkincareError(null);
-      try {
-        const res = await callGasApi<unknown>('getSkincareData', {
-          id: session.id,
-          pin: session.pin,
-        });
-        const parsedRes = parseMaybeJson(res);
-        if (
-          typeof parsedRes === 'object' &&
-          parsedRes !== null &&
-          !Array.isArray(parsedRes) &&
-          ((parsedRes as Record<string, unknown>).ok === false ||
-            (parsedRes as Record<string, unknown>).error)
-        ) {
-          const errObj = parsedRes as Record<string, unknown>;
-          throw new Error(
-            String(errObj.error ?? errObj.message ?? 'Unable to load skincare records.')
-          );
-        }
-        hasLoadedSkincareRef.current = true;
-        setSkincareRecords(normalizeSkincareRecords(parsedRes));
-      } catch (err) {
-        setSkincareError(
-          err instanceof Error ? err.message : 'Unable to load skincare records.'
-        );
-      } finally {
-        setIsLoadingSkincare(false);
-      }
-    },
-    [session]
-  );
-
-  const createSkincareRecord = useCallback(
-    async (payload: CreateSkincarePayload): Promise<boolean> => {
-      if (!session) return false;
-      setIsSavingSkincare(true);
-      try {
-        const res = await callGasApi<unknown>('createSkincareRecord', {
-          id: session.id,
-          pin: session.pin,
-          ...payload,
-          payload,
-        });
-        const parsedRes = parseMaybeJson(res);
-        if (
-          typeof parsedRes === 'object' &&
-          parsedRes !== null &&
-          ((parsedRes as Record<string, unknown>).ok === false ||
-            (parsedRes as Record<string, unknown>).success === false ||
-            (parsedRes as Record<string, unknown>).error)
-        ) {
-          const errObj = parsedRes as Record<string, unknown>;
-          throw new Error(
-            String(errObj.error ?? errObj.message ?? 'Unable to save skincare record.')
-          );
-        }
-        const serverMsg =
-          typeof parsedRes === 'object' &&
-          parsedRes !== null &&
-          typeof (parsedRes as Record<string, unknown>).message === 'string'
-            ? String((parsedRes as Record<string, unknown>).message).trim()
-            : '';
-
-        if (Array.isArray(parsedRes)) {
-          hasLoadedSkincareRef.current = true;
-          setSkincareRecords(normalizeSkincareRecords(parsedRes));
-        } else if (
-          typeof parsedRes === 'object' &&
-          parsedRes !== null &&
-          (Array.isArray((parsedRes as Record<string, unknown>).records) ||
-            Array.isArray((parsedRes as Record<string, unknown>).clients) ||
-            Array.isArray((parsedRes as Record<string, unknown>).skincare) ||
-            Array.isArray((parsedRes as Record<string, unknown>).data))
-        ) {
-          hasLoadedSkincareRef.current = true;
-          setSkincareRecords(normalizeSkincareRecords(parsedRes));
-        } else {
-          await loadSkincareData(true);
-        }
-        showToast(serverMsg || `Skincare record created for ${payload.clientName}.`, 'success');
-        return true;
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Unable to create skincare record.');
-        return false;
-      } finally {
-        setIsSavingSkincare(false);
-      }
-    },
-    [session, loadSkincareData, showToast]
-  );
-
-  const loadInventory = useCallback(
-    async (force = true) => {
-      if (!session) return;
-      if (!force && hasLoadedInventoryRef.current) return;
-      setIsLoadingInventory(true);
-      setInventoryError(null);
-      try {
-        const res = await callGasApi<unknown>('getInventory', {
-          id: session.id,
-          pin: session.pin,
-        });
-        const parsedRes = parseMaybeJson(res);
-        if (
-          typeof parsedRes === 'object' &&
-          parsedRes !== null &&
-          !Array.isArray(parsedRes) &&
-          ((parsedRes as Record<string, unknown>).ok === false ||
-            (parsedRes as Record<string, unknown>).error)
-        ) {
-          const errObj = parsedRes as Record<string, unknown>;
-          throw new Error(
-            String(errObj.error ?? errObj.message ?? 'Unable to load inventory.')
-          );
-        }
-        hasLoadedInventoryRef.current = true;
-        setInventoryItems(normalizeInventoryList(parsedRes));
-      } catch (err) {
-        setInventoryError(
-          err instanceof Error ? err.message : 'Unable to load inventory.'
-        );
-      } finally {
-        setIsLoadingInventory(false);
       }
     },
     [session]
@@ -3250,18 +2908,14 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const executeMutation = useCallback(
     async (
       fnName: string,
-      params: Record<string, unknown>,
+      args: unknown[],
       successToast: string,
       closeAfter = false
     ): Promise<boolean> => {
       if (!session) return false;
       setIsSyncing(true);
       try {
-        const rawResponse = await callGasApi<unknown>(fnName, {
-          ...params,
-          id: session.id,
-          pin: session.pin,
-        });
+        const rawResponse = await runGas<unknown>(fnName, session.id, session.pin, ...args);
         const response = parseMaybeJson(rawResponse);
         if (
           typeof response === 'object' &&
@@ -3286,10 +2940,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (hasBoardPayload) {
           mergeServerData(response, false);
         } else {
-          const fresh = await callGasApi<unknown>('boardOpen', {
-            id: session.id,
-            pin: session.pin,
-          });
+          const fresh = await runGas<unknown>('boardOpen', session.id, session.pin);
           mergeServerData(fresh, false);
         }
         if (closeAfter) {
@@ -3320,12 +2971,7 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setKioskSuccess(null);
       try {
         const fnName = action === 'in' ? 'signIn' : 'signOut';
-        const res = await callGasApi<unknown>(fnName, {
-          id: staffId,
-          pin,
-          deskKey,
-          key: deskKey,
-        });
+        const res = await runGas<unknown>(fnName, staffId, pin, deskKey);
         if (res === false || res === null) {
           throw new Error('Unable to record attendance. Please check your PIN and try again.');
         }
@@ -3340,7 +2986,9 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         const staffName = staffList.find((s) => s.id === staffId)?.name;
         const serverMsg =
-          typeof res === 'object' && res !== null && typeof (res as Record<string, unknown>).message === 'string'
+          typeof res === 'object' &&
+          res !== null &&
+          typeof (res as Record<string, unknown>).message === 'string'
             ? String((res as Record<string, unknown>).message).trim()
             : '';
         const actionLabel = action === 'in' ? 'Signed in' : 'Signed out';
@@ -3381,15 +3029,11 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         prio: payload.prio,
         due: payload.due,
         project: payload.project,
-        ...(payload.location ? { location: payload.location } : {}),
         milestone: payload.milestone,
       };
       return executeMutation(
         'createTaskSafe',
-        {
-          ...taskPayload,
-          payload: taskPayload,
-        },
+        [taskPayload],
         'Task added to Work Board.',
         true
       );
@@ -3404,6 +3048,8 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       staffList,
       isLoadingStaff,
       staffError,
+      locations,
+      isLoadingLocations,
       session,
       isUnlocking,
       authError,
@@ -3437,17 +3083,9 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       properties,
       isLoadingProperties,
       propertiesError,
-      skincareRecords,
-      isLoadingSkincare,
-      skincareError,
-      isSavingSkincare,
-      inventoryItems,
-      isLoadingInventory,
-      inventoryError,
-      selectedLocation,
-      setSelectedLocation,
       uploadedTaskDocs,
       loadStaff,
+      loadLocations,
       pollAlertsNow,
       markAlertsSeen,
       dismissAlertToast,
@@ -3462,9 +3100,6 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       logCrmPayment,
       logCrmActivity,
       loadProperties,
-      loadSkincareData,
-      createSkincareRecord,
-      loadInventory,
       uploadDocument,
       login,
       logout,
@@ -3482,15 +3117,19 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       kioskSignIn,
       kioskSignOut,
       departForOutdoorVisit: async () => {
-        await executeMutation('departForOutdoorVisit', {}, 'Departure logged. Team roster updated.');
+        await executeMutation(
+          'departForOutdoorVisit',
+          [],
+          'Departure logged. Team roster updated.'
+        );
       },
       returnFromOutdoorVisit: async () => {
-        await executeMutation('returnFromOutdoorVisit', {}, 'Return to office logged.');
+        await executeMutation('returnFromOutdoorVisit', [], 'Return to office logged.');
       },
       acknowledgeHandbook: async (policyId) => {
         await executeMutation(
           'acknowledgeHandbook',
-          policyId ? { policyId, payload: { policyId } } : {},
+          policyId ? [policyId] : [],
           'Policy acknowledged.',
           true
         );
@@ -3498,37 +3137,40 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       submitOutdoorReport: async (payload) => {
         await executeMutation(
           'submitOutdoorReport',
-          { ...payload, payload },
-          'Field report filed and queued for HOD verification.',
+          [payload],
+          'Site report filed and queued for HOD verification.',
           true
         );
       },
       submitApprovalRequest: async (payload) => {
         if (!session) return false;
-        const reqPayload = {
-          kind: payload.kind,
-          dateLabel: payload.dateLabel,
-          endDate: payload.endDate,
-          reason: payload.reason,
-        };
         return executeMutation(
           'submitApprovalRequest',
-          { ...reqPayload, payload: reqPayload },
+          [
+            {
+              kind: payload.kind,
+              dateLabel: payload.dateLabel,
+              endDate: payload.endDate,
+              reason: payload.reason,
+            },
+          ],
           'Request sent. Awaiting approval.',
           true
         );
       },
       submitOutdoorRequest: async (payload) => {
         if (!session) return false;
-        const reqPayload = {
-          destination: payload.destination,
-          purpose: payload.purpose,
-          date: payload.date,
-          ofd: payload.ofd,
-        };
         return executeMutation(
           'submitOutdoorRequest',
-          { ...reqPayload, payload: reqPayload },
+          [
+            {
+              destination: payload.destination,
+              purpose: payload.purpose,
+              date: payload.date,
+              timeWindow: payload.timeWindow,
+              ofd: payload.ofd,
+            },
+          ],
           'Request sent. Awaiting approval.',
           true
         );
@@ -3536,26 +3178,22 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       addLead: async (payload) => {
         await executeMutation(
           'addLead',
-          { ...payload, payload },
+          [payload],
           `Lead logged for ${payload.contactName}.`,
           true
         );
       },
       decideApproval: async (requestId, decision, note) => {
         if (!session) return false;
-        const decisionPayload = {
-          id: requestId,
-          decision,
-          note: note ?? '',
-        };
         return executeMutation(
           'decideApproval',
-          {
-            requestId,
-            decision,
-            note: note ?? '',
-            payload: decisionPayload,
-          },
+          [
+            {
+              id: requestId,
+              decision,
+              note: note ?? '',
+            },
+          ],
           decision === 'approved' ? 'Item approved.' : 'Item declined with note.',
           true
         );
@@ -3581,14 +3219,13 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? 'Progress note added.'
               : 'Task updated.';
 
-        return executeMutation('updateTask', { ...body, payload: body }, toastMsg);
+        return executeMutation('updateTask', [body], toastMsg);
       },
       addTaskComment: async (taskId, commentText) => {
         if (!session) return false;
-        const body = { tid: taskId, note: commentText };
         return executeMutation(
           'updateTask',
-          { ...body, payload: body },
+          [{ tid: taskId, note: commentText }],
           'Progress note added.'
         );
       },
@@ -3608,6 +3245,8 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       staffList,
       isLoadingStaff,
       staffError,
+      locations,
+      isLoadingLocations,
       session,
       isUnlocking,
       authError,
@@ -3641,16 +3280,9 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       properties,
       isLoadingProperties,
       propertiesError,
-      skincareRecords,
-      isLoadingSkincare,
-      skincareError,
-      isSavingSkincare,
-      inventoryItems,
-      isLoadingInventory,
-      inventoryError,
-      selectedLocation,
       uploadedTaskDocs,
       loadStaff,
+      loadLocations,
       pollAlertsNow,
       markAlertsSeen,
       dismissAlertToast,
@@ -3665,9 +3297,6 @@ export const HubProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       logCrmPayment,
       logCrmActivity,
       loadProperties,
-      loadSkincareData,
-      createSkincareRecord,
-      loadInventory,
       uploadDocument,
       login,
       logout,

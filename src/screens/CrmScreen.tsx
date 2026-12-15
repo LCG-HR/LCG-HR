@@ -1,29 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useHubStore } from '../store/useHubStore';
 import {
-  BRANCH_LOCATION_OPTIONS,
-  matchesBranchLocation,
-  normalizeBranchLocationLabel,
   type CrmActivityItem,
   type CrmActivityType,
   type CrmClient,
   type CrmClientStatus,
   type CrmPaymentMethod,
+  type CrmPaymentType,
 } from '../types/hub';
 
 type ClientFilter = 'All' | CrmClientStatus | 'Alerts';
 type ActivityTypeFilter = 'All' | CrmActivityType;
 
 const CLIENT_STATUSES: CrmClientStatus[] = ['Lead', 'Prospect', 'Client'];
+const PAYMENT_TYPES: CrmPaymentType[] = ['Outright', 'Installment'];
 const PAYMENT_METHODS: CrmPaymentMethod[] = ['Bank Transfer', 'Cash', 'Cheque'];
-const CREDIT_TERM_OPTIONS: string[] = [
-  'Prepaid / Cash',
-  'Net 7 Days',
-  'Net 14 Days',
-  'Net 30 Days',
-  'Net 60 Days',
-];
-const ACTIVITY_TYPES: CrmActivityType[] = ['Call', 'WhatsApp', 'Meeting', 'Pharmacy Visit'];
+const ACTIVITY_TYPES: CrmActivityType[] = ['Call', 'WhatsApp', 'Meeting', 'Site Visit'];
 
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 
@@ -142,7 +134,7 @@ function getPaymentStatusBadgeClasses(paymentStatus: string): string {
   if (s.includes('paid') && !s.includes('unpaid')) {
     return 'bg-success-container text-on-success-container';
   }
-  if (s.includes('partial') || s.includes('pending') || s.includes('installment') || s.includes('credit')) {
+  if (s.includes('partial') || s.includes('pending') || s.includes('installment')) {
     return 'bg-warning-container text-on-warning-container';
   }
   return 'bg-secondary-container text-on-secondary-container';
@@ -152,7 +144,7 @@ function getActivityTypeClasses(type: string): string {
   const t = type.trim().toLowerCase();
   if (t === 'whatsapp') return 'bg-success-container text-on-success-container';
   if (t === 'meeting') return 'bg-warning-container text-on-warning-container';
-  if (t === 'pharmacy visit' || t === 'site visit') return 'bg-primary text-on-primary';
+  if (t === 'site visit') return 'bg-primary text-on-primary';
   return 'bg-secondary-container text-on-secondary-container';
 }
 
@@ -232,7 +224,6 @@ const CrmModal: React.FC<CrmModalProps> = ({
 export const CrmScreen: React.FC = () => {
   const {
     state,
-    selectedLocation,
     crmClients,
     crmActivities,
     clientActivitiesById,
@@ -253,29 +244,24 @@ export const CrmScreen: React.FC = () => {
   const [activityFilter, setActivityFilter] = useState<ActivityTypeFilter>('All');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const [showAddPharmacyModal, setShowAddPharmacyModal] = useState<boolean>(false);
+  const [showAddClientModal, setShowAddClientModal] = useState<boolean>(false);
   const [paymentClient, setPaymentClient] = useState<CrmClient | null>(null);
   const [activityClient, setActivityClient] = useState<CrmClient | null>(null);
   const [contactClient, setContactClient] = useState<CrmClient | null>(null);
   const [copiedContactField, setCopiedContactField] = useState<string | null>(null);
 
-  // Add Pharmacy B2B form state
-  const [pharmacyName, setPharmacyName] = useState<string>('');
-  const [contactPerson, setContactPerson] = useState<string>('');
+  // Add Client form state
+  const [clientName, setClientName] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
   const [email, setEmail] = useState<string>('');
-  const [stateName, setStateName] = useState<string>('FCT Abuja');
-  const [creditTerms, setCreditTerms] = useState<string>(CREDIT_TERM_OPTIONS[2]);
-  const [salesRepName, setSalesRepName] = useState<string>(state.me.name || '');
-  const [branchLocation, setBranchLocation] = useState<string>(
-    selectedLocation !== 'All Branches' ? selectedLocation : BRANCH_LOCATION_OPTIONS[0]
-  );
-  const [address, setAddress] = useState<string>('');
+  const [propertyName, setPropertyName] = useState<string>('');
+  const [agentName, setAgentName] = useState<string>(state.me.name || '');
   const [totalAmountInput, setTotalAmountInput] = useState<string>('');
-  const [leadStatus, setLeadStatus] = useState<CrmClientStatus>('Client');
+  const [leadStatus, setLeadStatus] = useState<CrmClientStatus>('Lead');
+  const [paymentType, setPaymentType] = useState<CrmPaymentType>('Installment');
   const [nextDueDate, setNextDueDate] = useState<string>('');
   const [nextDueAmountInput, setNextDueAmountInput] = useState<string>('');
-  const [pharmacyNotes, setPharmacyNotes] = useState<string>('');
+  const [clientNotes, setClientNotes] = useState<string>('');
   const [leadFormError, setLeadFormError] = useState<string | null>(null);
 
   // Log Payment form state
@@ -296,21 +282,8 @@ export const CrmScreen: React.FC = () => {
 
   const todayIso = getLocalTodayIsoDate();
 
-  const hasAnyBranchLocation = useMemo(
-    () => crmClients.some((c) => Boolean(normalizeBranchLocationLabel(c.location))),
-    [crmClients]
-  );
-
-  const branchScopedPharmacies = useMemo(
-    () =>
-      crmClients.filter((client) =>
-        matchesBranchLocation(client.location, selectedLocation, hasAnyBranchLocation)
-      ),
-    [crmClients, selectedLocation, hasAnyBranchLocation]
-  );
-
   const clientsWithAlerts = useMemo(() => {
-    return branchScopedPharmacies.map((client) => {
+    return crmClients.map((client) => {
       const paymentDue = isClientPaymentDue(client, todayIso);
       const followUpOverdue = isFollowUpOverdue(client, nowMs);
       return {
@@ -319,7 +292,7 @@ export const CrmScreen: React.FC = () => {
         followUpOverdue,
       };
     });
-  }, [branchScopedPharmacies, todayIso, nowMs]);
+  }, [crmClients, todayIso, nowMs]);
 
   const summaryStats = useMemo(() => {
     let totalOutstanding = 0;
@@ -333,12 +306,12 @@ export const CrmScreen: React.FC = () => {
     });
 
     return {
-      totalClients: branchScopedPharmacies.length,
+      totalClients: crmClients.length,
       totalOutstanding,
       paymentDueCount,
       followUpOverdueCount,
     };
-  }, [clientsWithAlerts, branchScopedPharmacies.length]);
+  }, [clientsWithAlerts, crmClients.length]);
 
   const filteredClients = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -355,14 +328,10 @@ export const CrmScreen: React.FC = () => {
       }
 
       if (!q) return true;
-      const rep = (client.salesRepName || client.agentName || '').toLowerCase();
       return (
-        (client.pharmacyName || client.name).toLowerCase().includes(q) ||
-        (client.contactPerson || '').toLowerCase().includes(q) ||
-        (client.state || '').toLowerCase().includes(q) ||
-        (client.creditTerms || '').toLowerCase().includes(q) ||
-        (client.location || '').toLowerCase().includes(q) ||
-        rep.includes(q) ||
+        client.name.toLowerCase().includes(q) ||
+        client.property.toLowerCase().includes(q) ||
+        (client.agentName || '').toLowerCase().includes(q) ||
         client.phone.toLowerCase().includes(q) ||
         client.email.toLowerCase().includes(q)
       );
@@ -383,42 +352,25 @@ export const CrmScreen: React.FC = () => {
   }, [activeActivityClient, clientActivitiesById]);
 
   const allActivityItems = useMemo<CrmActivityItem[]>(() => {
-    const scopedNames = new Set(
-      branchScopedPharmacies.map((c) => (c.pharmacyName || c.name).toLowerCase())
-    );
-    const scopedIds = new Set(branchScopedPharmacies.map((c) => c.id));
     const base = crmActivities.length > 0 ? crmActivities : crmClients.flatMap((c) => c.activities);
-    const branchFiltered =
-      selectedLocation === 'All Branches'
-        ? base
-        : base.filter(
-            (act) =>
-              (act.clientId && scopedIds.has(act.clientId)) ||
-              (act.clientName && scopedNames.has(act.clientName.toLowerCase()))
-          );
-    if (activityFilter === 'All') return branchFiltered;
-    return branchFiltered.filter(
+    if (activityFilter === 'All') return base;
+    return base.filter(
       (act) => act.type.trim().toLowerCase() === activityFilter.toLowerCase()
     );
-  }, [crmActivities, crmClients, branchScopedPharmacies, selectedLocation, activityFilter]);
+  }, [crmActivities, crmClients, activityFilter]);
 
-  const resetAddPharmacyForm = () => {
-    setPharmacyName('');
-    setContactPerson('');
+  const resetAddClientForm = () => {
+    setClientName('');
     setPhone('');
     setEmail('');
-    setStateName('FCT Abuja');
-    setCreditTerms(CREDIT_TERM_OPTIONS[2]);
-    setSalesRepName(state.me.name || '');
-    setBranchLocation(
-      selectedLocation !== 'All Branches' ? selectedLocation : BRANCH_LOCATION_OPTIONS[0]
-    );
-    setAddress('');
+    setPropertyName('');
+    setAgentName(state.me.name || '');
     setTotalAmountInput('');
-    setLeadStatus('Client');
+    setLeadStatus('Lead');
+    setPaymentType('Installment');
     setNextDueDate('');
     setNextDueAmountInput('');
-    setPharmacyNotes('');
+    setClientNotes('');
     setLeadFormError(null);
   };
 
@@ -481,12 +433,12 @@ export const CrmScreen: React.FC = () => {
     }
   };
 
-  const handleAddPharmacySubmit = async (e: React.FormEvent) => {
+  const handleAddClientSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLeadFormError(null);
 
-    if (!pharmacyName.trim()) {
-      setLeadFormError('Pharmacy Name is required.');
+    if (!clientName.trim()) {
+      setLeadFormError('Client Name is required.');
       return;
     }
 
@@ -494,7 +446,7 @@ export const CrmScreen: React.FC = () => {
     const nextDueAmount = nextDueAmountInput.trim() ? Number(nextDueAmountInput) : 0;
 
     if (!Number.isFinite(totalAmount) || totalAmount < 0) {
-      setLeadFormError('Please enter a valid Amount.');
+      setLeadFormError('Please enter a valid Total Amount.');
       return;
     }
     if (!Number.isFinite(nextDueAmount) || nextDueAmount < 0) {
@@ -503,25 +455,22 @@ export const CrmScreen: React.FC = () => {
     }
 
     const ok = await createCrmClient({
-      pharmacyName: pharmacyName.trim(),
-      contactPerson: contactPerson.trim(),
+      name: clientName.trim(),
       phone: phone.trim(),
       email: email.trim(),
-      state: stateName.trim(),
-      creditTerms: creditTerms.trim(),
-      salesRepName: salesRepName.trim() || state.me.name || '',
-      location: branchLocation,
-      address: address.trim() || undefined,
+      property: propertyName.trim(),
+      agentName: agentName.trim() || state.me.name || '',
       totalAmount,
       status: leadStatus,
+      paymentType,
       nextDueDate: nextDueDate.trim(),
       nextDueAmount,
-      notes: pharmacyNotes.trim() || undefined,
+      notes: clientNotes.trim() || undefined,
     });
 
     if (ok) {
-      resetAddPharmacyForm();
-      setShowAddPharmacyModal(false);
+      resetAddClientForm();
+      setShowAddClientModal(false);
     }
   };
 
@@ -538,7 +487,7 @@ export const CrmScreen: React.FC = () => {
 
     const ok = await logCrmPayment({
       clientId: paymentClient.id,
-      clientName: paymentClient.pharmacyName || paymentClient.name,
+      clientName: paymentClient.name,
       amount: parsedAmount,
       method: paymentMethod,
       notes: paymentNotes.trim(),
@@ -561,7 +510,7 @@ export const CrmScreen: React.FC = () => {
 
     const ok = await logCrmActivity({
       clientId: activeActivityClient.id,
-      clientName: activeActivityClient.pharmacyName || activeActivityClient.name,
+      clientName: activeActivityClient.name,
       type: activityType,
       notes: activityNotes.trim(),
     });
@@ -571,19 +520,15 @@ export const CrmScreen: React.FC = () => {
     }
   };
 
-  const leadCount = branchScopedPharmacies.filter(
-    (c) => c.status.trim().toLowerCase() === 'lead'
-  ).length;
-  const prospectCount = branchScopedPharmacies.filter(
+  const leadCount = crmClients.filter((c) => c.status.trim().toLowerCase() === 'lead').length;
+  const prospectCount = crmClients.filter(
     (c) => c.status.trim().toLowerCase() === 'prospect'
   ).length;
-  const clientCount = branchScopedPharmacies.filter(
-    (c) => c.status.trim().toLowerCase() === 'client'
-  ).length;
+  const clientCount = crmClients.filter((c) => c.status.trim().toLowerCase() === 'client').length;
   const alertsCount = clientsWithAlerts.filter((x) => x.paymentDue || x.followUpOverdue).length;
 
   const clientFilterTabs: { id: ClientFilter; label: string }[] = [
-    { id: 'All', label: `All (${branchScopedPharmacies.length})` },
+    { id: 'All', label: `All (${crmClients.length})` },
     { id: 'Lead', label: `Lead (${leadCount})` },
     { id: 'Prospect', label: `Prospect (${prospectCount})` },
     { id: 'Client', label: `Client (${clientCount})` },
@@ -596,11 +541,10 @@ export const CrmScreen: React.FC = () => {
       <section className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-0.5">
           <h1 className="font-display text-display-sm text-on-surface text-balance">
-            Pharmacies (B2B)
+            Client / CRM
           </h1>
           <p className="font-body text-body-sm text-on-surface-variant">
-            Partner pharmacies, credit terms, collections, and sales rep follow-ups
-            {selectedLocation !== 'All Branches' ? ` · ${selectedLocation}` : ''}
+            Client pipeline, property deals, payments, and agent follow-ups
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -615,27 +559,27 @@ export const CrmScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              resetAddPharmacyForm();
-              setShowAddPharmacyModal(true);
+              resetAddClientForm();
+              setShowAddClientModal(true);
             }}
             className="min-h-10 bg-primary text-on-primary rounded-md px-4 py-2 font-label text-label-lg whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
           >
-            + Add Pharmacy
+            + Add Client
           </button>
         </div>
       </section>
 
-      {/* Pharmacies Overview Metrics */}
-      <section aria-label="Pharmacies summary" className="grid grid-cols-2 md:grid-cols-4 gap-gutter-md">
+      {/* CRM Overview Metrics */}
+      <section aria-label="CRM summary" className="grid grid-cols-2 md:grid-cols-4 gap-gutter-md">
         <div className="bg-card text-on-card rounded-lg p-gutter-lg shadow-sm border border-outline-variant flex flex-col gap-1">
-          <span className="font-label text-label-md text-on-surface-variant">Pharmacies</span>
+          <span className="font-label text-label-md text-on-surface-variant">Total Clients</span>
           <span className="font-metric text-metric-sm text-on-card tabular-nums">
             {summaryStats.totalClients}
           </span>
         </div>
         <div className="bg-card text-on-card rounded-lg p-gutter-lg shadow-sm border border-outline-variant flex flex-col gap-1">
           <span className="font-label text-label-md text-on-surface-variant">
-            Outstanding Credit
+            Outstanding Balance
           </span>
           <span className="font-metric text-metric-sm text-on-card tabular-nums">
             {formatCurrencyAmount(summaryStats.totalOutstanding)}
@@ -682,26 +626,23 @@ export const CrmScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Section 1: Partner Pharmacy Accounts */}
-      <section className="flex flex-col gap-gutter-md" aria-labelledby="pharmacies-list-heading">
+      {/* Section 1: Clients & Deals */}
+      <section className="flex flex-col gap-gutter-md" aria-labelledby="crm-clients-heading">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
-            <h2
-              id="pharmacies-list-heading"
-              className="font-headline text-headline-md text-on-surface"
-            >
-              Partner Accounts &amp; Credit Balances
+            <h2 id="crm-clients-heading" className="font-headline text-headline-md text-on-surface">
+              Clients &amp; Property Deals
             </h2>
             <p className="font-body text-body-sm text-on-surface-variant">
-              Manage pharmacy accounts, credit terms, sales reps, and invoice collections
+              Track property allocations, installment plans, balances, and agent follow-ups
             </p>
           </div>
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search pharmacy, contact, state, or sales rep..."
-            aria-label="Search pharmacies"
+            placeholder="Search client, property, agent, or phone..."
+            aria-label="Search clients"
             className="w-full md:w-72 min-h-10 rounded-md border border-outline bg-card px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none"
           />
         </div>
@@ -710,7 +651,7 @@ export const CrmScreen: React.FC = () => {
         <div
           className="flex flex-wrap gap-gutter-sm"
           role="group"
-          aria-label="Filter pharmacies by status"
+          aria-label="Filter clients by status"
         >
           {clientFilterTabs.map((tab) => {
             const isSelected = statusFilter === tab.id;
@@ -737,26 +678,26 @@ export const CrmScreen: React.FC = () => {
             <div className="h-44 rounded-lg bg-card/65 border border-outline-variant" />
             <div className="h-44 rounded-lg bg-card/65 border border-outline-variant" />
           </div>
-        ) : branchScopedPharmacies.length === 0 ? (
+        ) : crmClients.length === 0 ? (
           <div className="bg-card text-on-card rounded-lg p-gutter-xl shadow-sm border border-outline-variant text-center flex flex-col items-center gap-2">
-            <p className="font-title text-title-sm text-on-card">No pharmacy accounts yet</p>
+            <p className="font-title text-title-sm text-on-card">No clients yet</p>
             <p className="font-body text-body-sm text-on-surface-variant">
-              Add a B2B pharmacy account to track credit terms, payments, and rep visits.
+              Add a client or lead to track property deals, installment payments, and site visits.
             </p>
             <button
               type="button"
               onClick={() => {
-                resetAddPharmacyForm();
-                setShowAddPharmacyModal(true);
+                resetAddClientForm();
+                setShowAddClientModal(true);
               }}
               className="mt-1 min-h-10 bg-primary text-on-primary rounded-md px-4 py-2 font-label text-label-md whitespace-nowrap shrink-0 hover:opacity-90"
             >
-              + Add Pharmacy
+              + Add Client
             </button>
           </div>
         ) : filteredClients.length === 0 ? (
           <div className="bg-card text-on-card rounded-lg p-gutter-xl shadow-sm border border-outline-variant text-center">
-            <p className="font-title text-title-sm text-on-card">No matching pharmacies</p>
+            <p className="font-title text-title-sm text-on-card">No matching clients</p>
             <p className="font-body text-body-sm text-on-surface-variant mt-1">
               Try clearing your search or switching status filters.
             </p>
@@ -764,11 +705,9 @@ export const CrmScreen: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
             {filteredClients.map(({ client, paymentDue, followUpOverdue }) => {
-              const displayName = client.pharmacyName || client.name;
-              const salesRepLabel = client.salesRepName || client.agentName || 'Unassigned';
+              const agentLabel = client.agentName || 'Unassigned';
               const dueDateDisplay = formatDateLabel(client.nextDueDate);
               const lastActivityDisplay = formatDateLabel(client.lastActivityAt);
-              const branchLabel = normalizeBranchLocationLabel(client.location);
 
               return (
                 <article
@@ -777,19 +716,19 @@ export const CrmScreen: React.FC = () => {
                     paymentDue ? 'border-2 border-error' : 'border border-outline-variant'
                   }`}
                 >
-                  {/* Top Row: Pharmacy Name, Contact Person, Sales Rep & Status */}
+                  {/* Top Row: Client Name, Property, Agent & Status */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex flex-col gap-1">
                       <h3 className="font-title text-title-md text-on-card truncate">
-                        {displayName}
+                        {client.name}
                       </h3>
                       <p className="font-body text-body-sm text-on-surface-variant truncate">
-                        <span className="font-label text-label-sm text-on-card">Contact:</span>{' '}
-                        {client.contactPerson || 'Not specified'}
+                        <span className="font-label text-label-sm text-on-card">Property:</span>{' '}
+                        {client.property || 'Not specified'}
                       </p>
                       <div className="inline-flex items-center self-start rounded-sm bg-secondary-container text-on-secondary-container border border-outline px-2 py-0.5 mt-0.5 max-w-full">
                         <span className="font-label text-label-sm truncate">
-                          Sales Rep: {salesRepLabel}
+                          Agent: {agentLabel}
                         </span>
                       </div>
                     </div>
@@ -812,32 +751,16 @@ export const CrmScreen: React.FC = () => {
                           </span>
                         )}
                       </div>
-                      {branchLabel && (
+                      {client.paymentType && (
                         <span className="inline-block rounded-sm bg-surface border border-outline-variant text-on-surface-variant px-2 py-0.5 font-label text-label-sm whitespace-nowrap">
-                          {branchLabel}
+                          {client.paymentType}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  {/* B2B Metadata: State, Credit Terms, Phone & Email */}
+                  {/* Contact Metadata */}
                   <div className="grid grid-cols-2 gap-2.5 rounded-md bg-surface/65 px-3 py-2.5 border border-outline-variant/60">
-                    <div className="min-w-0">
-                      <span className="block font-label text-label-sm text-on-surface-variant">
-                        State
-                      </span>
-                      <span className="block font-body text-body-sm text-on-card truncate">
-                        {client.state || '—'}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <span className="block font-label text-label-sm text-on-surface-variant">
-                        Credit Terms
-                      </span>
-                      <span className="block font-body text-body-sm text-on-card truncate">
-                        {client.creditTerms || client.paymentType || '—'}
-                      </span>
-                    </div>
                     <div className="min-w-0">
                       <span className="block font-label text-label-sm text-on-surface-variant">
                         Phone
@@ -882,7 +805,7 @@ export const CrmScreen: React.FC = () => {
                   <div className="grid grid-cols-3 gap-2 pt-2 pb-2 border-y border-outline-variant">
                     <div className="min-w-0">
                       <span className="block font-label text-label-sm text-on-surface-variant">
-                        Total Billed
+                        Total Amount
                       </span>
                       <span className="block font-metric text-title-sm text-on-card tabular-nums mt-0.5">
                         {formatCurrencyAmount(client.totalAmount)}
@@ -943,7 +866,7 @@ export const CrmScreen: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openContactModal(client)}
-                      aria-label={`View contact details for ${displayName}`}
+                      aria-label={`View contact details for ${client.name}`}
                       className="inline-flex items-center gap-1.5 min-h-9 rounded-md px-3 py-2 bg-surface text-on-card border border-outline font-label text-label-md whitespace-nowrap shrink-0 hover:bg-secondary-container transition-colors"
                     >
                       <svg
@@ -987,17 +910,14 @@ export const CrmScreen: React.FC = () => {
       </section>
 
       {/* Section 2: Activity Log */}
-      <section className="flex flex-col gap-gutter-md" aria-labelledby="pharmacies-activity-heading">
+      <section className="flex flex-col gap-gutter-md" aria-labelledby="crm-activity-heading">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
-            <h2
-              id="pharmacies-activity-heading"
-              className="font-headline text-headline-md text-on-surface"
-            >
-              Sales &amp; Account Activity Log
+            <h2 id="crm-activity-heading" className="font-headline text-headline-md text-on-surface">
+              Client Activity Log
             </h2>
             <p className="font-body text-body-sm text-on-surface-variant">
-              Recent calls, WhatsApp check-ins, meetings, and pharmacy visits
+              Recent calls, WhatsApp check-ins, meetings, and site visits
             </p>
           </div>
           <div
@@ -1028,12 +948,10 @@ export const CrmScreen: React.FC = () => {
 
         {allActivityItems.length === 0 ? (
           <div className="bg-card text-on-card rounded-lg p-gutter-xl shadow-sm border border-outline-variant text-center">
-            <p className="font-title text-title-sm text-on-card">
-              No pharmacy activities logged yet
-            </p>
+            <p className="font-title text-title-sm text-on-card">No client activities logged yet</p>
             <p className="font-body text-body-sm text-on-surface-variant mt-1">
-              Use View/Log Activity on any pharmacy card to record calls, WhatsApp updates, or
-              pharmacy visits.
+              Use View/Log Activity on any client card to record calls, WhatsApp updates, or site
+              visits.
             </p>
           </div>
         ) : (
@@ -1042,8 +960,7 @@ export const CrmScreen: React.FC = () => {
               const matchedClient = crmClients.find(
                 (c) =>
                   (act.clientId && c.id === act.clientId) ||
-                  (act.clientName &&
-                    (c.pharmacyName || c.name).toLowerCase() === act.clientName.toLowerCase())
+                  (act.clientName && c.name.toLowerCase() === act.clientName.toLowerCase())
               );
               return (
                 <div
@@ -1097,45 +1014,29 @@ export const CrmScreen: React.FC = () => {
         )}
       </section>
 
-      {/* Add Pharmacy Modal */}
-      {showAddPharmacyModal && (
+      {/* Add Client Modal */}
+      {showAddClientModal && (
         <CrmModal
-          title="Add Pharmacy Account"
-          subtitle="Register a B2B partner pharmacy in LeadGate Rx"
+          title="Add Client"
+          subtitle="Register a new property lead, prospect, or client"
           disabled={isSavingCrm}
-          onClose={() => setShowAddPharmacyModal(false)}
+          onClose={() => setShowAddClientModal(false)}
         >
-          <form onSubmit={handleAddPharmacySubmit} className="flex flex-col gap-3">
+          <form onSubmit={handleAddClientSubmit} className="flex flex-col gap-3">
             <label className="flex flex-col gap-1">
-              <span className="font-label text-label-md text-on-surface-variant">
-                Pharmacy Name
-              </span>
+              <span className="font-label text-label-md text-on-surface-variant">Client Name</span>
               <input
                 type="text"
                 required
-                placeholder="e.g. MedPlus Pharmacy Wuse II"
-                value={pharmacyName}
-                onChange={(e) => setPharmacyName(e.target.value)}
+                placeholder="Full name or organization"
+                value={clientName}
+                onChange={(e) => setClientName(e.target.value)}
                 disabled={isSavingCrm}
                 className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
               />
             </label>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="flex flex-col gap-1">
-                <span className="font-label text-label-md text-on-surface-variant">
-                  Contact Person
-                </span>
-                <input
-                  type="text"
-                  placeholder="Lead pharmacist or buyer"
-                  value={contactPerson}
-                  onChange={(e) => setContactPerson(e.target.value)}
-                  disabled={isSavingCrm}
-                  className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
-                />
-              </label>
-
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md text-on-surface-variant">Phone</span>
                 <input
@@ -1147,28 +1048,42 @@ export const CrmScreen: React.FC = () => {
                   className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
                 />
               </label>
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md text-on-surface-variant">Email</span>
                 <input
                   type="email"
-                  placeholder="orders@pharmacy.com"
+                  placeholder="client@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   disabled={isSavingCrm}
                   className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
                 />
               </label>
+            </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
-                <span className="font-label text-label-md text-on-surface-variant">State</span>
+                <span className="font-label text-label-md text-on-surface-variant">
+                  Property / Estate
+                </span>
                 <input
                   type="text"
-                  placeholder="e.g. FCT Abuja"
-                  value={stateName}
-                  onChange={(e) => setStateName(e.target.value)}
+                  placeholder="e.g. Plot 14 Guzape Phase II"
+                  value={propertyName}
+                  onChange={(e) => setPropertyName(e.target.value)}
+                  disabled={isSavingCrm}
+                  className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-md text-on-surface-variant">Agent</span>
+                <input
+                  type="text"
+                  placeholder="Assigned agent"
+                  value={agentName}
+                  onChange={(e) => setAgentName(e.target.value)}
                   disabled={isSavingCrm}
                   className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
                 />
@@ -1176,56 +1091,6 @@ export const CrmScreen: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="flex flex-col gap-1">
-                <span className="font-label text-label-md text-on-surface-variant">
-                  Credit Terms
-                </span>
-                <select
-                  value={creditTerms}
-                  onChange={(e) => setCreditTerms(e.target.value)}
-                  disabled={isSavingCrm}
-                  className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
-                >
-                  {CREDIT_TERM_OPTIONS.map((term) => (
-                    <option key={term} value={term}>
-                      {term}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <span className="font-label text-label-md text-on-surface-variant">Sales Rep</span>
-                <input
-                  type="text"
-                  placeholder="Assigned sales rep"
-                  value={salesRepName}
-                  onChange={(e) => setSalesRepName(e.target.value)}
-                  disabled={isSavingCrm}
-                  className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
-                />
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="flex flex-col gap-1">
-                <span className="font-label text-label-md text-on-surface-variant">
-                  Dispatch Branch
-                </span>
-                <select
-                  value={branchLocation}
-                  onChange={(e) => setBranchLocation(e.target.value)}
-                  disabled={isSavingCrm}
-                  className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
-                >
-                  {BRANCH_LOCATION_OPTIONS.map((loc) => (
-                    <option key={loc} value={loc}>
-                      {loc}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md text-on-surface-variant">Status</span>
                 <select
@@ -1241,26 +1106,30 @@ export const CrmScreen: React.FC = () => {
                   ))}
                 </select>
               </label>
-            </div>
 
-            <label className="flex flex-col gap-1">
-              <span className="font-label text-label-md text-on-surface-variant">
-                Street Address (optional)
-              </span>
-              <input
-                type="text"
-                placeholder="Pharmacy street address"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                disabled={isSavingCrm}
-                className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
-              />
-            </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-md text-on-surface-variant">
+                  Payment Type
+                </span>
+                <select
+                  value={paymentType}
+                  onChange={(e) => setPaymentType(e.target.value as CrmPaymentType)}
+                  disabled={isSavingCrm}
+                  className="w-full min-h-10 rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
+                >
+                  {PAYMENT_TYPES.map((pt) => (
+                    <option key={pt} value={pt}>
+                      {pt}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md text-on-surface-variant">
-                  Total Billed
+                  Total Amount
                 </span>
                 <input
                   type="number"
@@ -1310,9 +1179,9 @@ export const CrmScreen: React.FC = () => {
               </span>
               <textarea
                 rows={2}
-                placeholder="Account notes or delivery preferences..."
-                value={pharmacyNotes}
-                onChange={(e) => setPharmacyNotes(e.target.value)}
+                placeholder="Client preferences, site inspection summary, or deal terms..."
+                value={clientNotes}
+                onChange={(e) => setClientNotes(e.target.value)}
                 disabled={isSavingCrm}
                 className="w-full rounded-md border border-outline bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none disabled:opacity-50"
               />
@@ -1331,7 +1200,7 @@ export const CrmScreen: React.FC = () => {
               <button
                 type="button"
                 disabled={isSavingCrm}
-                onClick={() => setShowAddPharmacyModal(false)}
+                onClick={() => setShowAddClientModal(false)}
                 className="min-h-10 rounded-md px-4 py-2 bg-secondary-container text-on-secondary-container font-label text-label-lg whitespace-nowrap shrink-0 hover:opacity-85 disabled:opacity-50"
               >
                 Cancel
@@ -1341,7 +1210,7 @@ export const CrmScreen: React.FC = () => {
                 disabled={isSavingCrm}
                 className="min-h-10 rounded-md px-4 py-2 bg-primary text-on-primary font-label text-label-lg whitespace-nowrap shrink-0 hover:opacity-90 disabled:opacity-50"
               >
-                {isSavingCrm ? 'Saving...' : 'Save Pharmacy'}
+                {isSavingCrm ? 'Saving...' : 'Save Client'}
               </button>
             </div>
           </form>
@@ -1352,7 +1221,7 @@ export const CrmScreen: React.FC = () => {
       {paymentClient && (
         <CrmModal
           title="Log Payment"
-          subtitle={`${paymentClient.pharmacyName || paymentClient.name} · Outstanding balance: ${formatCurrencyAmount(
+          subtitle={`${paymentClient.name} · Outstanding balance: ${formatCurrencyAmount(
             paymentClient.balance
           )}`}
           disabled={isSavingCrm}
@@ -1394,7 +1263,7 @@ export const CrmScreen: React.FC = () => {
               <span className="font-label text-label-md text-on-surface-variant">Notes</span>
               <textarea
                 rows={3}
-                placeholder="Invoice reference, transfer slip, or remittance note..."
+                placeholder="Receipt number, bank transfer reference, or payment note..."
                 value={paymentNotes}
                 onChange={(e) => setPaymentNotes(e.target.value)}
                 disabled={isSavingCrm}
@@ -1435,9 +1304,9 @@ export const CrmScreen: React.FC = () => {
       {/* View / Log Activity Modal */}
       {activeActivityClient && (
         <CrmModal
-          title="Pharmacy Activity Log"
-          subtitle={`${activeActivityClient.pharmacyName || activeActivityClient.name}${
-            activeActivityClient.state ? ` · ${activeActivityClient.state}` : ''
+          title="Client Activity Log"
+          subtitle={`${activeActivityClient.name}${
+            activeActivityClient.property ? ` · ${activeActivityClient.property}` : ''
           }`}
           disabled={isSavingCrm}
           onClose={() => setActivityClient(null)}
@@ -1479,7 +1348,7 @@ export const CrmScreen: React.FC = () => {
               </div>
             ) : activeClientPastActivities.length === 0 ? (
               <div className="rounded-md bg-surface border border-outline-variant p-3 text-body-sm text-on-surface-variant">
-                No past interactions recorded for this pharmacy yet.
+                No past interactions recorded for this client yet.
               </div>
             ) : (
               <div className="max-h-56 overflow-y-auto rounded-md border border-outline-variant divide-y divide-outline-variant bg-surface">
@@ -1495,7 +1364,7 @@ export const CrmScreen: React.FC = () => {
                           {act.type}
                         </span>
                         <span className="font-label text-label-sm text-on-card">
-                          Sales Rep: {act.loggedBy || '—'}
+                          Agent: {act.loggedBy || '—'}
                         </span>
                       </div>
                       <span className="font-body text-body-sm text-on-surface-variant tabular-nums">
@@ -1538,7 +1407,7 @@ export const CrmScreen: React.FC = () => {
               <textarea
                 rows={3}
                 required
-                placeholder="Summarize order follow-up, credit discussion, or pharmacy visit..."
+                placeholder="Summarize call outcome, site inspection feedback, or next steps..."
                 value={activityNotes}
                 onChange={(e) => setActivityNotes(e.target.value)}
                 disabled={isSavingCrm}
@@ -1576,43 +1445,31 @@ export const CrmScreen: React.FC = () => {
         </CrmModal>
       )}
 
-      {/* Pharmacy Contact Modal */}
+      {/* Client Contact Modal */}
       {contactClient && (
         <CrmModal
-          title="Pharmacy Contact"
-          subtitle={[contactClient.state, contactClient.creditTerms].filter(Boolean).join(' · ') || 'Copy contact details'}
+          title="Client Contact"
+          subtitle={[contactClient.property, contactClient.paymentType].filter(Boolean).join(' · ') || 'Copy contact details'}
           onClose={() => setContactClient(null)}
         >
           <div className="flex flex-col divide-y divide-outline-variant rounded-md border border-outline-variant bg-surface">
             {[
-              {
-                key: 'pharmacy',
-                label: 'Pharmacy Name',
-                value: contactClient.pharmacyName || contactClient.name,
-                tabular: false,
-              },
-              {
-                key: 'contact',
-                label: 'Contact Person',
-                value: contactClient.contactPerson,
-                tabular: false,
-              },
+              { key: 'name', label: 'Client Name', value: contactClient.name, tabular: false },
               { key: 'phone', label: 'Phone', value: contactClient.phone, tabular: true },
               { key: 'email', label: 'Email', value: contactClient.email, tabular: false },
-              { key: 'state', label: 'State', value: contactClient.state, tabular: false },
+              { key: 'property', label: 'Property', value: contactClient.property, tabular: false },
               {
-                key: 'creditTerms',
-                label: 'Credit Terms',
-                value: contactClient.creditTerms,
+                key: 'paymentType',
+                label: 'Payment Type',
+                value: contactClient.paymentType ?? '',
                 tabular: false,
               },
               {
-                key: 'salesRep',
-                label: 'Sales Rep',
-                value: contactClient.salesRepName || contactClient.agentName || '',
+                key: 'agent',
+                label: 'Agent',
+                value: contactClient.agentName ?? '',
                 tabular: false,
               },
-              { key: 'address', label: 'Address', value: contactClient.address ?? '', tabular: false },
             ].map((field) => {
               const hasValue = Boolean(field.value && field.value.trim());
               const isCopied = copiedContactField === field.key;
@@ -1653,16 +1510,12 @@ export const CrmScreen: React.FC = () => {
               type="button"
               onClick={() => {
                 const summaryLines = [
-                  `Pharmacy: ${contactClient.pharmacyName || contactClient.name}`,
-                  contactClient.contactPerson ? `Contact: ${contactClient.contactPerson}` : '',
+                  `Client: ${contactClient.name}`,
                   contactClient.phone ? `Phone: ${contactClient.phone}` : '',
                   contactClient.email ? `Email: ${contactClient.email}` : '',
-                  contactClient.state ? `State: ${contactClient.state}` : '',
-                  contactClient.creditTerms ? `Credit Terms: ${contactClient.creditTerms}` : '',
-                  contactClient.salesRepName || contactClient.agentName
-                    ? `Sales Rep: ${contactClient.salesRepName || contactClient.agentName}`
-                    : '',
-                  contactClient.address ? `Address: ${contactClient.address}` : '',
+                  contactClient.property ? `Property: ${contactClient.property}` : '',
+                  contactClient.paymentType ? `Payment Type: ${contactClient.paymentType}` : '',
+                  contactClient.agentName ? `Agent: ${contactClient.agentName}` : '',
                 ]
                   .filter(Boolean)
                   .join('\n');

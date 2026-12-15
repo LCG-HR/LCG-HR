@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useHubStore } from '../store/useHubStore';
 
-const LOGO_URL = '/assets/aistudio/image_cb3f6ac2.png';
-
 export const LoginScreen: React.FC = () => {
   const {
     isKioskMode,
@@ -22,7 +20,6 @@ export const LoginScreen: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string>('');
   const [pin, setPin] = useState<string>('');
   const [showPin, setShowPin] = useState<boolean>(false);
-  const [logoError, setLogoError] = useState<boolean>(false);
 
   useEffect(() => {
     if (!isKioskMode && staffList.length > 0 && !selectedId) {
@@ -61,26 +58,30 @@ export const LoginScreen: React.FC = () => {
     <div className="flex-1 flex flex-col justify-center py-6">
       <div className="w-full max-w-md mx-auto flex flex-col gap-gutter-lg">
         <section className="flex flex-col items-start gap-gutter-xs">
-          {!logoError ? (
-            <img
-              src={LOGO_URL}
-              alt="LeadGate Rx Pharmacy and Stores"
-              className="h-12 w-auto object-contain mb-1"
-              referrerPolicy="no-referrer"
-              onError={() => setLogoError(true)}
-            />
-          ) : (
-            <p className="font-label text-label-md text-primary">
-              LeadGate Pharmacy &amp; Stores · Abuja
+          <div className="flex items-center gap-2.5 mb-1">
+            <svg width="36" height="36" viewBox="0 0 32 32" aria-hidden="true">
+              <rect x="2" y="2" width="28" height="28" rx="6" fill="#1B2F4B" />
+              <path
+                d="M8 23V12l5-3v14M13 23V9l6-3v17M19 23v-9l5 3v6"
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <rect x="6" y="23.5" width="20" height="2" rx="1" fill="#F2A31B" />
+            </svg>
+            <p className="font-label text-label-md text-primary uppercase tracking-wider">
+              LeadCity Global Limited
             </p>
-          )}
+          </div>
           <h1 className="font-display text-display-sm text-on-surface text-balance">
-            LeadGate Rx Operations Hub
+            LCG Team Hub
           </h1>
           <p className="font-body text-body-md text-on-surface-variant">
             {isKioskMode
               ? 'Select your name, enter your PIN, and tap Sign In or Sign Out.'
-              : 'Select your name and enter your PIN to open your clinic & pharmacy workspace.'}
+              : 'Select your name and enter your PIN to open your workspace.'}
           </p>
         </section>
 
@@ -134,7 +135,7 @@ export const LoginScreen: React.FC = () => {
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between">
                   <label
-                    htmlFor="lgrx-pin-input"
+                    htmlFor="lcg-pin-input"
                     className="font-label text-label-lg text-on-card"
                   >
                     PIN
@@ -148,7 +149,7 @@ export const LoginScreen: React.FC = () => {
                   </button>
                 </div>
                 <input
-                  id="lgrx-pin-input"
+                  id="lcg-pin-input"
                   type={showPin ? 'text' : 'password'}
                   inputMode="numeric"
                   autoComplete="current-password"

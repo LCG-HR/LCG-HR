@@ -5,10 +5,9 @@ import { CrmScreen } from './screens/CrmScreen';
 import { HomeHodScreen } from './screens/HomeHodScreen';
 import { HomeStaffScreen } from './screens/HomeStaffScreen';
 import { InsightsScreen } from './screens/InsightsScreen';
-import { InventoryScreen } from './screens/InventoryScreen';
 import { LoginScreen } from './screens/LoginScreen';
+import { PropertiesScreen } from './screens/PropertiesScreen';
 import { RequisitionsScreen } from './screens/RequisitionsScreen';
-import { SkincareScreen } from './screens/SkincareScreen';
 import { WorkBoardScreen } from './screens/WorkBoardScreen';
 import { HubProvider, useHubStore } from './store/useHubStore';
 import { isSupervisorOrManagement } from './types/hub';
@@ -111,9 +110,8 @@ const HubViewport: React.FC = () => {
           {state.activeTab === 'approvals' && canViewApprovals && <HomeHodScreen />}
           {state.activeTab === 'work' && <WorkBoardScreen />}
           {state.activeTab === 'requisitions' && <RequisitionsScreen />}
-          {state.activeTab === 'pharmacies' && <CrmScreen />}
-          {state.activeTab === 'skincare' && <SkincareScreen />}
-          {state.activeTab === 'inventory' && <InventoryScreen />}
+          {state.activeTab === 'crm' && <CrmScreen />}
+          {state.activeTab === 'properties' && <PropertiesScreen />}
           {state.activeTab === 'insights' && <InsightsScreen />}
         </>
       )}

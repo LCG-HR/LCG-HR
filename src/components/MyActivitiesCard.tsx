@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   OUTDOOR_PURPOSE_OPTIONS,
-  normalizeOutdoorActivityTerm,
   type MyActivityItem,
   type OutdoorPurposeOption,
 } from '../types/hub';
@@ -56,11 +55,24 @@ function formatActivityCalendarYmd(rawDate: string, addDays = 0): string {
 }
 
 export function buildMyActivityGoogleCalendarUrl(item: MyActivityItem): string {
+  const typeText = (item.type || item.title || item.kind || 'Activity').trim();
+  const locText = (item.loc || '').trim();
+  const purposeText = (item.reason || item.subtitle || '').trim();
+  const timeWindowText = (item.timeWindow || '').trim();
+
+  const isExceptionType =
+    /\b(late|leave|absence)\b/i.test(typeText) ||
+    item.kind === 'late' ||
+    item.kind === 'leave';
+
   const titleText =
-    normalizeOutdoorActivityTerm(item.type || item.title || item.kind || 'Activity') || 'Activity';
-  const detailsText = normalizeOutdoorActivityTerm(
-    item.reason || item.loc || item.subtitle || ''
-  );
+    isExceptionType && !locText
+      ? `Time Off: ${typeText}`
+      : locText
+        ? `Outdoor Visit: ${typeText} at ${locText}`
+        : `Outdoor Visit: ${typeText}`;
+
+  const detailsText = [purposeText, timeWindowText].filter(Boolean).join(' ');
   const startRaw = item.date || '';
   const endRaw = item.endDate || startRaw;
 
@@ -93,7 +105,7 @@ function matchesActivityTypeFilter(
   if (filter === 'All') return true;
   const target = filter.toLowerCase();
   const candidates = [item.type, item.title, item.kind, item.reason, item.subtitle]
-    .map((val) => normalizeOutdoorActivityTerm(val).toLowerCase())
+    .map((val) => String(val ?? '').trim().toLowerCase())
     .filter(Boolean);
   return candidates.some((text) => text === target || text.includes(target));
 }
@@ -170,11 +182,10 @@ export const MyActivitiesCard: React.FC<{
         <div className="flex flex-col divide-y divide-outline-variant border-t border-outline-variant">
           {filteredItems.map((item, idx) => {
             const isApproved = item.status.trim().toLowerCase() === 'approved';
-            const titleText =
-              normalizeOutdoorActivityTerm(item.type || item.title || item.kind || 'Activity') ||
-              'Activity';
+            const titleText = (item.type || item.title || item.kind || 'Activity').trim();
             const locText = (item.loc || '').trim();
-            const reasonText = normalizeOutdoorActivityTerm(item.reason || item.subtitle || '');
+            const reasonText = (item.reason || item.subtitle || '').trim();
+            const timeWindowText = (item.timeWindow || '').trim();
             const dateDisplay =
               item.date && item.endDate && item.endDate !== item.date
                 ? `${item.date} – ${item.endDate}`
@@ -195,9 +206,9 @@ export const MyActivitiesCard: React.FC<{
                           : ''}
                       </p>
                     </div>
-                    {dateDisplay && (
+                    {(dateDisplay || timeWindowText) && (
                       <p className="font-label text-label-sm text-on-surface-variant tabular-nums mt-0.5">
-                        {dateDisplay}
+                        {[dateDisplay, timeWindowText].filter(Boolean).join(' · ')}
                       </p>
                     )}
                     {reasonText && (

@@ -3,38 +3,9 @@ export type NavTab =
   | 'work'
   | 'approvals'
   | 'requisitions'
-  | 'pharmacies'
-  | 'skincare'
-  | 'inventory'
+  | 'crm'
+  | 'properties'
   | 'insights';
-
-export type BranchLocationFilter = 'All Branches' | 'Jabi HQ' | 'Hutu Outlet';
-
-export const BRANCH_LOCATION_OPTIONS: readonly ('Jabi HQ' | 'Hutu Outlet')[] = [
-  'Jabi HQ',
-  'Hutu Outlet',
-];
-
-export function normalizeBranchLocationLabel(raw?: string): string {
-  const s = String(raw ?? '').trim().toLowerCase();
-  if (!s) return '';
-  if (s.includes('jabi')) return 'Jabi HQ';
-  if (s.includes('hutu')) return 'Hutu Outlet';
-  return String(raw ?? '').trim();
-}
-
-export function matchesBranchLocation(
-  itemLocation: string | undefined,
-  selectedLocation: BranchLocationFilter,
-  hasAnyLocationInList = true
-): boolean {
-  if (selectedLocation === 'All Branches') return true;
-  const normalizedItem = normalizeBranchLocationLabel(itemLocation);
-  if (!normalizedItem) {
-    return !hasAnyLocationInList;
-  }
-  return normalizedItem.toLowerCase() === selectedLocation.toLowerCase();
-}
 
 export type WorkFilter = 'open' | 'mine' | 'milestone' | 'done';
 
@@ -63,7 +34,6 @@ export interface WorkTask {
   assignee: string;
   aid?: string;
   dept?: string;
-  location?: string;
   mine?: boolean;
   dueLabel: string;
   isOverdue: boolean;
@@ -84,7 +54,6 @@ export interface CreateTaskSafePayload {
   prio: TaskPriority | string;
   due: string;
   project: string;
-  location?: string;
   milestone: boolean;
 }
 
@@ -128,9 +97,9 @@ export interface MyActivityItem {
   status: string;
   date: string;
   endDate: string;
+  timeWindow?: string;
   reason?: string;
   loc?: string;
-  location?: string;
   title?: string;
   subtitle?: string;
   note?: string;
@@ -138,45 +107,15 @@ export interface MyActivityItem {
 }
 
 export type OutdoorPurposeOption =
-  | 'Pharmacy Visit'
-  | 'Skincare Consultation'
-  | 'Distributor Meeting'
-  | 'Inventory Audit'
-  | 'Regulatory Meeting';
+  | 'Site Inspection'
+  | 'Field Marketing'
+  | 'Client Meeting';
 
 export const OUTDOOR_PURPOSE_OPTIONS: OutdoorPurposeOption[] = [
-  'Pharmacy Visit',
-  'Skincare Consultation',
-  'Distributor Meeting',
-  'Inventory Audit',
-  'Regulatory Meeting',
+  'Site Inspection',
+  'Field Marketing',
+  'Client Meeting',
 ];
-
-export function normalizeOutdoorActivityTerm(raw?: string | null): string {
-  const trimmed = String(raw ?? '').trim();
-  if (!trimmed) return '';
-
-  const lower = trimmed.toLowerCase();
-  const exactNew = OUTDOOR_PURPOSE_OPTIONS.find((opt) => opt.toLowerCase() === lower);
-  if (exactNew) return exactNew;
-
-  if (lower === 'site inspection' || lower === 'pharmacy / clinic visit') {
-    return 'Pharmacy Visit';
-  }
-  if (lower === 'field marketing' || lower === 'b2b pharmacy meeting') {
-    return 'Distributor Meeting';
-  }
-  if (lower === 'stock & branch audit') {
-    return 'Inventory Audit';
-  }
-
-  return trimmed
-    .replace(/\bSite\s+Inspection\b/gi, 'Pharmacy Visit')
-    .replace(/\bField\s+Marketing\b/gi, 'Distributor Meeting')
-    .replace(/Pharmacy\s*\/\s*Clinic\s+visit/gi, 'Pharmacy Visit')
-    .replace(/B2B\s+Pharmacy\s+meeting/gi, 'Distributor Meeting')
-    .replace(/Stock\s*&\s*branch\s+audit/gi, 'Inventory Audit');
-}
 
 export interface TeamTodayCounts {
   present: number;
@@ -212,11 +151,12 @@ export type RequisitionType =
   | 'Asset Purchase';
 
 export type RequisitionCategory =
-  | 'Raw Materials'
-  | 'Packaging'
-  | 'Logistics'
+  | 'Operations'
   | 'Marketing'
-  | 'Office Supplies';
+  | 'Logistics'
+  | 'Site Maintenance'
+  | 'Office Supplies'
+  | 'Legal & Documentation';
 
 export interface RequisitionItem {
   id: string;
@@ -229,7 +169,6 @@ export interface RequisitionItem {
   status: string;
   requestedBy?: string;
   dept?: string;
-  location?: string;
   createdAt?: string;
 }
 
@@ -237,7 +176,7 @@ export type CrmClientStatus = 'Lead' | 'Prospect' | 'Client';
 
 export type CrmPaymentMethod = 'Bank Transfer' | 'Cash' | 'Cheque';
 
-export type CrmActivityType = 'Call' | 'WhatsApp' | 'Meeting' | 'Pharmacy Visit';
+export type CrmActivityType = 'Call' | 'WhatsApp' | 'Meeting' | 'Site Visit';
 
 export type CrmPaymentType = 'Outright' | 'Installment';
 
@@ -254,15 +193,9 @@ export interface CrmActivityItem {
 export interface CrmClient {
   id: string;
   name: string;
-  pharmacyName: string;
-  contactPerson: string;
   phone: string;
   email: string;
-  state: string;
-  creditTerms: string;
-  address?: string;
-  location?: string;
-  property?: string;
+  property: string;
   totalAmount: number;
   amountPaid: number;
   balance: number;
@@ -272,8 +205,6 @@ export interface CrmClient {
   nextDueDate: string;
   nextDueAmount: number;
   notes: string;
-  salesRepId?: string;
-  salesRepName?: string;
   agentId?: string;
   agentName?: string;
   lastActivityAt?: string;
@@ -282,19 +213,16 @@ export interface CrmClient {
 }
 
 export interface CrmCreatePayload {
-  pharmacyName: string;
-  contactPerson: string;
+  name: string;
   phone: string;
   email: string;
-  state: string;
-  creditTerms: string;
-  salesRepName?: string;
-  location: string;
-  address?: string;
+  property: string;
   totalAmount: number;
   status: CrmClientStatus | string;
+  paymentType: CrmPaymentType | string;
   nextDueDate: string;
   nextDueAmount: number;
+  agentName?: string;
   notes?: string;
 }
 
@@ -311,40 +239,6 @@ export interface CrmActivityPayload {
   clientName?: string;
   type: CrmActivityType | string;
   notes: string;
-}
-
-export interface SkincareRecord {
-  id: string;
-  clientName: string;
-  age: number | string;
-  condition: string;
-  nextAppointment: string;
-  location?: string;
-  phone?: string;
-  notes?: string;
-  createdAt?: string;
-}
-
-export interface CreateSkincarePayload {
-  clientName: string;
-  age: string;
-  condition: string;
-  nextAppointment: string;
-  location?: string;
-  phone?: string;
-  notes?: string;
-}
-
-export interface InventoryItem {
-  id: string;
-  sku: string;
-  productName: string;
-  quantity: number;
-  reorderLevel: number;
-  location: string;
-  category?: string;
-  unit?: string;
-  updatedAt?: string;
 }
 
 export interface PropertyItem {
@@ -365,7 +259,6 @@ export interface TeamMember {
   name: string;
   dept?: string;
   role?: string;
-  location?: string;
   status: string;
   note: string;
   timeLabel: string;
@@ -493,3 +386,30 @@ export interface HubState {
 }
 
 export type ServerHubData = Omit<HubState, 'activeTab' | 'workFilter' | 'digestPersona'>;
+
+export type GoogleScriptRunChain = {
+  withSuccessHandler: (cb: (result: unknown) => void) => GoogleScriptRunChain;
+  withFailureHandler: (cb: (err: unknown) => void) => GoogleScriptRunChain;
+} & {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [fnName: string]: (...args: any[]) => unknown;
+};
+
+export interface GoogleScriptUrlLocation {
+  parameter?: Record<string, string>;
+  parameters?: Record<string, string[]>;
+  hash?: string;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      script?: {
+        run?: GoogleScriptRunChain;
+        url?: {
+          getLocation?: (cb: (loc: GoogleScriptUrlLocation) => void) => void;
+        };
+      };
+    };
+  }
+}

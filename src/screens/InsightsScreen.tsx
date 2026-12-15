@@ -1,10 +1,6 @@
 import React, { useMemo } from 'react';
 import { useHubStore } from '../store/useHubStore';
-import {
-  getUserRoleTier,
-  matchesBranchLocation,
-  normalizeBranchLocationLabel,
-} from '../types/hub';
+import { getUserRoleTier } from '../types/hub';
 
 type MetricTone = 'success' | 'warning' | 'error';
 
@@ -54,7 +50,6 @@ function formatBusinessMetric(val: number | string | null | undefined): string {
 export const InsightsScreen: React.FC = () => {
   const {
     state,
-    selectedLocation,
     staffList,
     setDigestPersona,
     openSheet,
@@ -73,22 +68,6 @@ export const InsightsScreen: React.FC = () => {
 
   const { metrics } = state;
 
-  const hasAnyTaskLoc = useMemo(
-    () =>
-      state.tasks.some((t) =>
-        Boolean(normalizeBranchLocationLabel(t.location || t.project || t.dept))
-      ),
-    [state.tasks]
-  );
-
-  const branchTasks = useMemo(
-    () =>
-      state.tasks.filter((t) =>
-        matchesBranchLocation(t.location || t.project || t.dept, selectedLocation, hasAnyTaskLoc)
-      ),
-    [state.tasks, selectedLocation, hasAnyTaskLoc]
-  );
-
   const isMyTask = (task: (typeof state.tasks)[number]): boolean => {
     if (task.aid && state.me.id && task.aid.trim() === state.me.id.trim()) return true;
     if (
@@ -102,8 +81,8 @@ export const InsightsScreen: React.FC = () => {
   };
 
   const myTasks = useMemo(
-    () => branchTasks.filter((t) => t.status !== 'Cancelled' && isMyTask(t)),
-    [branchTasks, state.me.id, state.me.name]
+    () => state.tasks.filter((t) => t.status !== 'Cancelled' && isMyTask(t)),
+    [state.tasks, state.me.id, state.me.name]
   );
   const myOpenTasksCount = myTasks.filter((t) => t.status !== 'Done').length;
   const myDoneTasksCount = myTasks.filter((t) => t.status === 'Done').length;
@@ -123,7 +102,7 @@ export const InsightsScreen: React.FC = () => {
   const departmentBreakdown = useMemo(() => {
     if (!isManagement) return [];
     const counts = new Map<string, { open: number; overdue: number; done: number }>();
-    branchTasks.forEach((t) => {
+    state.tasks.forEach((t) => {
       if (t.status === 'Cancelled') return;
       const d =
         (t.dept && t.dept.trim()) ||
@@ -142,7 +121,7 @@ export const InsightsScreen: React.FC = () => {
     return Array.from(counts.entries())
       .map(([deptName, stats]) => ({ deptName, ...stats }))
       .sort((a, b) => a.deptName.localeCompare(b.deptName));
-  }, [isManagement, branchTasks, staffDeptById]);
+  }, [isManagement, state.tasks, staffDeptById]);
 
   const punctualityNum = parseMetricNumber(metrics.punctuality);
   const attendanceNum = parseMetricNumber(metrics.attendance);
@@ -245,7 +224,7 @@ export const InsightsScreen: React.FC = () => {
   ];
 
   const pendingApprovalsCount = state.inbox.length;
-  const openTasksCount = branchTasks.filter((t) => {
+  const openTasksCount = state.tasks.filter((t) => {
     if (t.status === 'Done' || t.status === 'Cancelled') return false;
     if (isSupervisor && userDept) {
       const d =
@@ -384,7 +363,7 @@ export const InsightsScreen: React.FC = () => {
             </div>
             <div className="bg-secondary-container text-on-secondary-container rounded-md p-gutter-md flex flex-col justify-center">
               <p className="font-metric text-metric-sm tabular-nums">{state.teamToday.out}</p>
-              <p className="font-label text-label-md">Field / Clinic</p>
+              <p className="font-label text-label-md">Out on site</p>
             </div>
           </div>
         </section>
@@ -551,7 +530,7 @@ export const InsightsScreen: React.FC = () => {
         ) : (
           <p className="font-body text-body-md text-on-card text-pretty">
             Team attendance today: {state.teamToday.present} present, {state.teamToday.late} late,
-            and {state.teamToday.out} in field / clinic, with {pendingApprovalsCount}{' '}
+            and {state.teamToday.out} out on site, with {pendingApprovalsCount}{' '}
             {pendingApprovalsCount === 1 ? 'item' : 'items'} waiting in your inbox and{' '}
             {openTasksCount} open {openTasksCount === 1 ? 'task' : 'tasks'}.
             {state.inbox[0] ? (
